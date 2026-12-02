@@ -91,6 +91,22 @@ SAF Uri ──copyToCache──► cache/imports/<原文件名>.zip
 因此音源选择、歌词列表等日语路径都能复用；`g2p/ja/analyzer.go` 在 `phonemizer == ja-zh`
 且没有显式 reading 时调用 `zhja.ToKana`。
 
+## 对话界面与立绘
+
+`ChatActivity` 取代 `MainActivity` 成为启动页，`MainActivity` 保留为「单句模式」。
+
+| 部分 | 实现 |
+| --- | --- |
+| 断句 | `SentenceSplitter`：换行 / 句末标点 / 48 字二次切分，纯 Java、可单测 |
+| 消息 | `item_chat_user.xml`（右对齐）、`item_chat_bot.xml`（左对齐，含读音与状态） |
+| 播放 | 每句一次 `synthesize` → `cache/chat/line_<n>.wav`；`MediaPlayer` 完成回调推进队列 |
+| 立绘 | 声库目录里按 character/立/rei 等关键字找图，否则取最大图；`BitmapFactory` 采样到 1600px |
+| 提亮 | 朗读时 `alpha 0.78 / scale 1.03`，结束回到 `0.32`，用 `ViewPropertyAnimator` |
+| 生命周期 | `onPause` 停止播放；若合成结果在离开后才回来，只保留气泡与 wav，不自动外放 |
+
+与 OpenUtau 的对应：OpenUtau 在编辑区显示角色立绘、播放时高亮当前音；本实现把「当前句」的
+高亮放在气泡与立绘亮度上，避免在手机上做过重的逐音高亮。
+
 ## 自动构建
 
 `.github/workflows/android.yml` 固定上游 commit、打 `engine/utautts-android.patch`、
