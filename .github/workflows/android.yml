@@ -76,7 +76,10 @@ jobs:
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
+          # yes 在 sdkmanager 提前退出时会 SIGPIPE，配合 pipefail 会误判失败
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          set -o pipefail
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
