@@ -1,0 +1,1199 @@
+package org.utautts.mobile;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.MenuItem;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.widget.NestedScrollView;
+import androidx.core.widget.TextViewCompat;
+
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * 对话式主界面。
+ *
+ * 交互与桌面版/OpenUtau 的「角色在前、文字逐句唱」思路一致：
+ * - 输入一段话后自动断句，每句单独一个气泡、单独一次合成，按顺序播放；
+ * - 背景显示当前声库的立绘，朗读时提亮，读完恢复半透明；
+ * - 点击已朗读过的气泡可以重播该句。
+ *
+ * 引擎调用仍然全部串行在单线程 worker 上（与 MainActivity 相同），
+ * 避免 Go 侧同时进入两次合成。
+ */
+public class ChatActivity extends AppCompatActivity {
+    private static final String ASSET_ZIP = "data.zip";
+    private static final String DATA_VERSION = "1";
+    private static final String VERSION_MARKER = "data-version.txt";
+    private static final int REQUEST_IMPORT_ZIP = 1002;
+    private static final int REQUEST_IMPORT_TREE = 1003;
+
+    /** 合成语言候选：0 自动，其余固定 language / phonemizer。 */
+    private static final String[][] PLANS = {
+            {"ja", "ja-kana"},
+            {"ja", "ja-kana"},
+            {"ja", "ja-zh"},
+            {"en", "en-arpasing"},
+            {"zh", "zh-cvvc"}
+    };
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final List<JSONObject> banks = new ArrayList<>();
+    private final List<JSONObject> models = new ArrayList<>();
+    /** 待朗读队列；每项对应界面上的一个朗读气泡。 */
+    private final List<Line> queue = new ArrayList<>();
+
+    private Engine engine;
+    private File dataDir;
+    private File voiceDir;
+    private File chatAudioDir;
+    private MediaPlayer player;
+    private SynthSettings settings;
+
+    private int selectedBank = 0;
+    private int selectedPlan = 0;
+    private int selectedModel = 0;
+    private int lineSequence = 0;
+    private boolean running = false;
+    /** onPause 后合成结果仍会回到主线程，此时不应再起播。 */
+    private boolean paused = false;
+    private Line current;
+    private Bitmap portraitBitmap;
+
+    private MaterialToolbar toolbar;
+    private ImageView portrait;
+    private TextView portraitLabel;
+    private TextInputLayout voicebankField;
+    private TextInputLayout chatField;
+    private MaterialAutoCompleteTextView voicebankInput;
+    private MaterialAutoCompleteTextView languageInput;
+    private MaterialAutoCompleteTextView modelInput;
+    private TextInputEditText chatInput;
+    private TextView statusView;
+    private LinearLayout chatContainer;
+    private NestedScrollView chatScroll;
+    private LinearProgressIndicator progress;
+    private MaterialButton sendButton;
+    private MaterialButton stopButton;
+    private AlertDialog importDialog;
+
+    /** 一个朗读气泡：一句话、它的读音、合成出来的 wav。 */
+    private static final class Line {
+        final int id;
+        final String text;
+        final View root;
+        final TextView reading;
+        final TextView state;
+        File wav;
+
+        Line(int id, String text, View root, TextView reading, TextView state) {
+            this.id = id;
+            this.text = text;
+            this.root = root;
+            this.reading = reading;
+            this.state = state;
+        }
+    }
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_chat);
+
+        settings = SynthSettings.load(this);
+
+        toolbar = findViewById(R.id.toolbar);
+        setSupportActionBar(toolbar);
+        toolbar.setOnMenuItemClickListener(new MaterialToolbar.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                return handleMenu(item);
+            }
+        });
+
+        portrait = findViewById(R.id.portrait);
+        portraitLabel = findViewById(R.id.portrait_label);
+        voicebankField = findViewById(R.id.voicebank_field);
+        voicebankInput = findViewById(R.id.voicebank_input);
+        languageInput = findViewById(R.id.language_input);
+        modelInput = findViewById(R.id.model_input);
+        chatField = findViewById(R.id.chat_field);
+        chatInput = findViewById(R.id.chat_input);
+        statusView = findViewById(R.id.status);
+        chatContainer = findViewById(R.id.chat_container);
+        chatScroll = findViewById(R.id.chat_scroll);
+        progress = findViewById(R.id.progress);
+        sendButton = findViewById(R.id.button_send);
+        stopButton = findViewById(R.id.button_stop);
+
+        sendButton.setEnabled(false);
+        sendButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                submit();
+            }
+        });
+        stopButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                stopConversation();
+            }
+        });
+
+        renderPlans();
+        showIntro();
+
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                initialize();
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        paused = false;
+        if (settings != null) {
+            settings = SynthSettings.load(this);
+        }
+    }
+
+    private boolean handleMenu(MenuItem item) {
+        int id = item.getItemId();
+        if (id == R.id.action_import) {
+            showImportDialog();
+            return true;
+        }
+        if (id == R.id.action_clear_chat) {
+            clearConversation();
+            return true;
+        }
+        if (id == R.id.action_language) {
+            showLanguageDialog();
+            return true;
+        }
+        if (id == R.id.action_single) {
+            startActivity(new Intent(this, MainActivity.class));
+            return true;
+        }
+        if (id == R.id.action_settings) {
+            startActivity(new Intent(this, SettingsActivity.class));
+            return true;
+        }
+        if (id == R.id.action_about) {
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.app_name)
+                    .setMessage(getString(R.string.about_message, versionName(), banks.size()))
+                    .setPositiveButton(R.string.close, null)
+                    .show();
+            return true;
+        }
+        return false;
+    }
+
+    private void showLanguageDialog() {
+        final String[] tags = {LocaleUtil.AUTO, LocaleUtil.ZH, LocaleUtil.EN, LocaleUtil.JA};
+        String[] labels = {
+                getString(R.string.lang_auto),
+                getString(R.string.lang_zh),
+                getString(R.string.lang_en),
+                getString(R.string.lang_ja)
+        };
+        int checked = 0;
+        String current = LocaleUtil.current();
+        for (int index = 0; index < tags.length; index++) {
+            if (tags[index].equals(current)) {
+                checked = index;
+            }
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.lang_title)
+                .setSingleChoiceItems(labels, checked, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        dialog.dismiss();
+                        LocaleUtil.apply(tags[which]);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------
+    // 初始化：资源解压 + 引擎启动（沿用单句模式的配置）
+    // ------------------------------------------------------------------
+
+    private void initialize() {
+        try {
+            dataDir = new File(getFilesDir(), "data");
+            voiceDir = new File(dataDir, "voice");
+            chatAudioDir = new File(getCacheDir(), "chat");
+            if (!chatAudioDir.isDirectory() && !chatAudioDir.mkdirs()) {
+                throw new IOException("cannot create " + chatAudioDir);
+            }
+            if (!new File(dataDir, VERSION_MARKER).isFile()) {
+                setStatus(getString(R.string.status_extract));
+                extractAssets();
+            }
+            setStatus(getString(R.string.status_engine));
+            engine = new Engine(buildConfig().toString());
+            JSONObject list = callOk("voicebanks", null).getJSONObject("result");
+            applyVoicebanks(list);
+            applyModels(callOk("models", null).getJSONObject("result"));
+
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    renderVoicebanks();
+                    renderModels();
+                    sendButton.setEnabled(!banks.isEmpty());
+                    setStatus(getString(R.string.status_ready_voicebank, banks.size()));
+                    updatePortrait();
+                }
+            });
+        } catch (Throwable error) {
+            fail(getString(R.string.status_not_ready), error);
+        }
+    }
+
+    private JSONObject buildConfig() throws JSONException {
+        JSONObject config = new JSONObject();
+        config.put("voice_dir", voiceDir.getAbsolutePath());
+        config.put("openjtalk_dictionary",
+                new File(dataDir, "runtime/open_jtalk_dic_utf_8-1.11").getAbsolutePath());
+        config.put("openjtalk_path", new File(getApplicationInfo().nativeLibraryDir,
+                "libutautts-openjtalk-engine.so").getAbsolutePath());
+        config.put("world_engine_path", new File(getApplicationInfo().nativeLibraryDir,
+                "libutautts-world-engine.so").getAbsolutePath());
+        JSONArray modelDirs = new JSONArray();
+        modelDirs.put(new File(dataDir, "models").getAbsolutePath());
+        config.put("model_directories", modelDirs);
+        config.put("temp_dir", new File(getCacheDir(), "tmp").getAbsolutePath());
+        config.put("cache_dir", getCacheDir().getAbsolutePath());
+        return config;
+    }
+
+    private void extractAssets() throws Exception {
+        File staging = new File(getFilesDir(), "data.tmp");
+        deleteRecursively(staging);
+        if (!staging.mkdirs()) {
+            throw new IOException("cannot create " + staging);
+        }
+        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(
+                getAssets().open(ASSET_ZIP), 1 << 16))) {
+            byte[] buffer = new byte[1 << 16];
+            ZipEntry entry;
+            int files = 0;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (name.contains("..")) {
+                    continue;
+                }
+                File target = new File(staging, name);
+                if (entry.isDirectory()) {
+                    target.mkdirs();
+                    continue;
+                }
+                File parent = target.getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                    throw new IOException("mkdirs failed: " + parent);
+                }
+                try (OutputStream out = new FileOutputStream(target)) {
+                    int read;
+                    while ((read = zip.read(buffer)) > 0) {
+                        out.write(buffer, 0, read);
+                    }
+                }
+                files++;
+                if (files % 200 == 0) {
+                    final int count = files;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            setStatus(getString(R.string.status_extract_count, count, 0));
+                        }
+                    });
+                }
+            }
+        }
+        deleteRecursively(dataDir);
+        if (!staging.renameTo(dataDir)) {
+            throw new IOException("cannot place data directory");
+        }
+        try (FileOutputStream marker = new FileOutputStream(new File(dataDir, VERSION_MARKER))) {
+            marker.write(DATA_VERSION.getBytes("UTF-8"));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 对话交互
+    // ------------------------------------------------------------------
+
+    private void showIntro() {
+        TextView hint = new TextView(this);
+        hint.setText(R.string.chat_empty);
+        TextViewCompat.setTextAppearance(hint,
+                com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
+        hint.setTextColor(getColorAttr(android.R.attr.textColorSecondary));
+        hint.setGravity(Gravity.CENTER);
+        int padding = dp(16);
+        hint.setPadding(padding, padding, padding, padding);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chatContainer.addView(hint, params);
+    }
+
+    private void submit() {
+        String raw = chatInput.getText() == null ? "" : chatInput.getText().toString().trim();
+        if (raw.isEmpty()) {
+            chatField.setError(getString(R.string.err_text_required));
+            return;
+        }
+        if (engine == null || banks.isEmpty()) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        chatField.setError(null);
+        chatInput.setText("");
+        if (chatContainer.getChildCount() == 1) {
+            // 只剩开头的提示语时清掉，保持对话干净
+            chatContainer.removeAllViews();
+        }
+
+        addUserBubble(raw);
+        List<String> sentences = SentenceSplitter.split(raw);
+        for (String sentence : sentences) {
+            Line line = addBotBubble(sentence);
+            queue.add(line);
+        }
+        scrollToBottom();
+        startNext();
+    }
+
+    private void addUserBubble(String text) {
+        TextView bubble = (TextView) getLayoutInflater().inflate(R.layout.item_chat_user, chatContainer, false);
+        bubble.setText(text);
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.END;
+        params.bottomMargin = dp(6);
+        chatContainer.addView(bubble, params);
+    }
+
+    private Line addBotBubble(String text) {
+        View root = getLayoutInflater().inflate(R.layout.item_chat_bot, chatContainer, false);
+        TextView body = root.findViewById(R.id.bubble_text);
+        TextView reading = root.findViewById(R.id.bubble_reading);
+        TextView state = root.findViewById(R.id.bubble_state);
+        body.setText(text);
+        root.setMinimumWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.55));
+        state.setText(R.string.chat_synth);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.START;
+        params.bottomMargin = dp(6);
+        chatContainer.addView(root, params);
+
+        final Line line = new Line(++lineSequence, text, root, reading, state);
+        root.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                replay(line);
+            }
+        });
+        return line;
+    }
+
+    private void startNext() {
+        if (queue.isEmpty()) {
+            finishConversation();
+            return;
+        }
+        Line line = queue.remove(0);
+        current = line;
+        running = true;
+        sendButton.setEnabled(false);
+        stopButton.setVisibility(View.VISIBLE);
+        progress.setVisibility(View.VISIBLE);
+        line.state.setText(R.string.chat_synth);
+        scrollToBottom();
+
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                synthesizeLine(line);
+            }
+        });
+    }
+
+    private void synthesizeLine(final Line line) {
+        try {
+            File output = new File(chatAudioDir, "line_" + line.id + ".wav");
+            JSONObject request = new JSONObject();
+            String[] plan = currentPlan(line.text);
+            request.put("text", line.text);
+            request.put("language", plan[0]);
+            request.put("phonemizer", plan[1]);
+            request.put("voicebank_id", currentBankId());
+            request.put("method", "waveform-synthesis");
+            request.put("output_path", output.getAbsolutePath());
+            request.put("settings", settings.toJson());
+            String modelId = currentModelId();
+            if (modelId != null) {
+                request.put("model_id", modelId);
+            }
+            final JSONObject result = callOk("synthesize", request.toString()).getJSONObject("result");
+            final String reading = result.optString("reading", "");
+            final String path = result.optString("output_path", output.getAbsolutePath());
+            line.wav = new File(path);
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!reading.isEmpty()) {
+                        line.reading.setText(getString(R.string.result_reading) + ": " + reading);
+                        line.reading.setVisibility(View.VISIBLE);
+                    }
+                    scrollToBottom();
+                    if (paused) {
+                        // 界面已经离开前台：只保留音频与气泡，等用户回来后点气泡重播
+                        line.state.setText(R.string.chat_replay);
+                        current = null;
+                        startNext();
+                        return;
+                    }
+                    playCurrent(line);
+                }
+            });
+        } catch (Throwable error) {
+            final String message = messageOf(error);
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    line.state.setText(getString(R.string.chat_failed, message));
+                    current = null;
+                    startNext();
+                }
+            });
+        }
+    }
+
+    private void playCurrent(final Line line) {
+        if (line.wav == null || !line.wav.isFile()) {
+            line.state.setText(getString(R.string.chat_failed, "no audio"));
+            finishLine(line, false);
+            return;
+        }
+        try {
+            releasePlayer();
+            player = new MediaPlayer();
+            player.setDataSource(line.wav.getAbsolutePath());
+            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer mediaPlayer) {
+                    finishLine(line, true);
+                }
+            });
+            player.prepare();
+            player.start();
+            line.state.setText(R.string.chat_speaking);
+            setPortraitSpeaking(true);
+        } catch (Exception error) {
+            line.state.setText(getString(R.string.chat_failed, messageOf(error)));
+            finishLine(line, false);
+        }
+    }
+
+    private void finishLine(Line line, boolean spoken) {
+        if (spoken) {
+            line.state.setText(R.string.chat_replay);
+        }
+        setPortraitSpeaking(false);
+        current = null;
+        startNext();
+    }
+
+    private void finishConversation() {
+        running = false;
+        current = null;
+        sendButton.setEnabled(!banks.isEmpty());
+        stopButton.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
+        setPortraitSpeaking(false);
+        setStatus(getString(R.string.status_ready_voicebank, banks.size()));
+    }
+
+    /** 点击气泡：停掉当前队列，单独重播这一句。 */
+    private void replay(Line line) {
+        if (line.wav == null || !line.wav.isFile()) {
+            return;
+        }
+        stopConversation();
+        current = line;
+        running = true;
+        sendButton.setEnabled(false);
+        stopButton.setVisibility(View.VISIBLE);
+        playCurrent(line);
+    }
+
+    private void stopConversation() {
+        queue.clear();
+        releasePlayer();
+        if (current != null && current.wav != null) {
+            current.state.setText(R.string.chat_replay);
+        }
+        current = null;
+        running = false;
+        sendButton.setEnabled(!banks.isEmpty());
+        stopButton.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
+        setPortraitSpeaking(false);
+    }
+
+    private void clearConversation() {
+        stopConversation();
+        chatContainer.removeAllViews();
+        lineSequence = 0;
+        deleteRecursively(chatAudioDir);
+        //noinspection ResultOfMethodCallIgnored
+        chatAudioDir.mkdirs();
+        showIntro();
+        setStatus(getString(R.string.status_ready_voicebank, banks.size()));
+    }
+
+    private void scrollToBottom() {
+        chatScroll.post(new Runnable() {
+            @Override
+            public void run() {
+                chatScroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
+    }
+
+    private String[] currentPlan(String text) {
+        if (selectedPlan > 0 && selectedPlan < PLANS.length) {
+            return PLANS[selectedPlan];
+        }
+        if (containsKana(text)) {
+            return PLANS[1];
+        }
+        if (containsHan(text)) {
+            return PLANS[2];
+        }
+        if (containsLatin(text)) {
+            return PLANS[3];
+        }
+        return PLANS[1];
+    }
+
+    private String currentModelId() {
+        if (models.isEmpty()) {
+            return null;
+        }
+        int index = Math.max(0, Math.min(selectedModel, models.size() - 1));
+        String id = models.get(index).optString("id");
+        return id.isEmpty() ? null : id;
+    }
+
+    private String currentBankId() {
+        if (banks.isEmpty()) {
+            return null;
+        }
+        int index = Math.max(0, Math.min(selectedBank, banks.size() - 1));
+        return banks.get(index).optString("id");
+    }
+
+    private static boolean containsHan(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if (c >= '\u4E00' && c <= '\u9FFF') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsKana(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if ((c >= '\u3040' && c <= '\u30FF') || (c >= '\uFF66' && c <= '\uFF9D')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsLatin(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------
+    // 声库立绘
+    // ------------------------------------------------------------------
+
+    /** 当前声库的立绘：优先 character 类图片，否则取目录里最大的 png/jpg。 */
+    private void updatePortrait() {
+        if (banks.isEmpty()) {
+            portrait.setVisibility(View.GONE);
+            portraitLabel.setVisibility(View.GONE);
+            return;
+        }
+        JSONObject bank = banks.get(Math.max(0, Math.min(selectedBank, banks.size() - 1)));
+        File directory = bankDirectory(bank);
+        File image = findPortrait(directory);
+        if (image == null) {
+            portrait.setVisibility(View.GONE);
+            portraitLabel.setVisibility(View.GONE);
+            return;
+        }
+        try {
+            portrait.setImageDrawable(null);
+            if (portraitBitmap != null && !portraitBitmap.isRecycled()) {
+                portraitBitmap.recycle();
+            }
+            portraitBitmap = decodeSampled(image, 1600);
+            portrait.setImageBitmap(portraitBitmap);
+            portrait.setVisibility(View.VISIBLE);
+            portrait.setAlpha(0.32f);
+            portraitLabel.setText(bank.optString("name", bank.optString("id")));
+            portraitLabel.setVisibility(View.VISIBLE);
+        } catch (Throwable ignored) {
+            portrait.setVisibility(View.GONE);
+            portraitLabel.setVisibility(View.GONE);
+        }
+    }
+
+    private File bankDirectory(JSONObject bank) {
+        String path = bank.optString("path", "");
+        File direct = path.isEmpty() ? null : new File(path);
+        if (direct != null && direct.isDirectory()) {
+            return direct;
+        }
+        return new File(voiceDir, bank.optString("id"));
+    }
+
+    private File findPortrait(File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            return null;
+        }
+        File[] files = directory.listFiles();
+        if (files == null) {
+            return null;
+        }
+        List<File> images = new ArrayList<>();
+        for (File file : files) {
+            String name = file.getName().toLowerCase(Locale.ROOT);
+            if (!file.isFile()) {
+                continue;
+            }
+            if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
+                    || name.endsWith(".webp")) {
+                images.add(file);
+            }
+        }
+        // 先按文件名里的关键字挑，再按体积（立绘通常远大于图标）
+        String[] keywords = {"character", "立", "立ち", "rei", "レイ", "portrait", "chara"};
+        for (String keyword : keywords) {
+            for (File image : images) {
+                if (image.getName().toLowerCase(Locale.ROOT).contains(keyword)) {
+                    return image;
+                }
+            }
+        }
+        images.sort(new Comparator<File>() {
+            @Override
+            public int compare(File left, File right) {
+                return Long.compare(right.length(), left.length());
+            }
+        });
+        for (File image : images) {
+            if (image.length() > 64 * 1024) {
+                return image;
+            }
+        }
+        return images.isEmpty() ? null : images.get(0);
+    }
+
+    private Bitmap decodeSampled(File file, int maxSide) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+        int sample = 1;
+        int width = bounds.outWidth;
+        int height = bounds.outHeight;
+        while (width / sample > maxSide || height / sample > maxSide) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+    }
+
+    private void setPortraitSpeaking(boolean speaking) {
+        if (portrait.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        portrait.animate()
+                .alpha(speaking ? 0.78f : 0.32f)
+                .scaleX(speaking ? 1.03f : 1.0f)
+                .scaleY(speaking ? 1.03f : 1.0f)
+                .setDuration(350)
+                .start();
+    }
+
+    // ------------------------------------------------------------------
+    // 选择器渲染
+    // ------------------------------------------------------------------
+
+    private void applyVoicebanks(JSONObject result) throws JSONException {
+        JSONArray list = result.optJSONArray("voicebanks");
+        banks.clear();
+        selectedBank = 0;
+        if (list == null) {
+            return;
+        }
+        for (int index = 0; index < list.length(); index++) {
+            banks.add(list.getJSONObject(index));
+        }
+    }
+
+    private void renderVoicebanks() {
+        if (banks.isEmpty()) {
+            voicebankInput.setText(getString(R.string.voicebank_none), false);
+            voicebankField.setError(getString(R.string.voicebank_none));
+            return;
+        }
+        voicebankField.setError(null);
+        List<String> names = new ArrayList<>();
+        for (JSONObject bank : banks) {
+            names.add(bank.optString("name", bank.optString("id")));
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, names);
+        voicebankInput.setAdapter(adapter);
+        voicebankInput.setText(names.get(0), false);
+        selectedBank = 0;
+        voicebankInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                selectedBank = position;
+                updatePortrait();
+            }
+        });
+    }
+
+    private void renderPlans() {
+        String[] labels = {
+                getString(R.string.synth_lang_auto),
+                getString(R.string.synth_lang_ja),
+                getString(R.string.synth_lang_zhja),
+                getString(R.string.synth_lang_en),
+                getString(R.string.synth_lang_zh)
+        };
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, labels);
+        languageInput.setAdapter(adapter);
+        languageInput.setText(labels[0], false);
+        selectedPlan = 0;
+        languageInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                selectedPlan = position;
+            }
+        });
+    }
+
+    private void applyModels(JSONObject result) {
+        JSONArray list = result.optJSONArray("models");
+        models.clear();
+        selectedModel = 0;
+        if (list == null) {
+            return;
+        }
+        for (int index = 0; index < list.length(); index++) {
+            try {
+                models.add(list.getJSONObject(index));
+            } catch (JSONException ignored) {
+                // 壊れた要素は無視する
+            }
+        }
+    }
+
+    private void renderModels() {
+        if (models.isEmpty()) {
+            modelInput.setText(getString(R.string.model_default), false);
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (JSONObject model : models) {
+            names.add(model.optString("name", model.optString("id")));
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, names);
+        modelInput.setAdapter(adapter);
+        modelInput.setText(names.get(0), false);
+        selectedModel = 0;
+    }
+
+    // ------------------------------------------------------------------
+    // 导入（与单句模式共用 VoicebankInstaller）
+    // ------------------------------------------------------------------
+
+    private void showImportDialog() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.import_title)
+                .setMessage(R.string.notice_import_hint)
+                .setPositiveButton(R.string.import_zip, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("*/*");
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                                "application/zip", "application/x-zip-compressed", "application/octet-stream"
+                        });
+                        startActivityForResult(intent, REQUEST_IMPORT_ZIP);
+                    }
+                })
+                .setNeutralButton(R.string.import_folder, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        startActivityForResult(intent, REQUEST_IMPORT_TREE);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void startImportZip(final Uri uri) {
+        if (engine == null) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        showImportProgress();
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                String display = VoicebankInstaller.displayName(ChatActivity.this, uri);
+                File imports = new File(getCacheDir(), "imports");
+                if (!imports.isDirectory() && !imports.mkdirs()) {
+                    failImport(new IOException("cannot create " + imports));
+                    return;
+                }
+                File cache = new File(imports, VoicebankInstaller.baseName(display) + ".zip");
+                try {
+                    VoicebankInstaller.copyToCache(ChatActivity.this, uri, cache,
+                            new VoicebankInstaller.Progress() {
+                                @Override
+                                public void onProgress(int percent, String label) {
+                                    updateImportProgress(percent, label);
+                                }
+                            });
+                    JSONObject request = new JSONObject();
+                    request.put("zip_path", cache.getAbsolutePath());
+                    JSONObject result = callOk("installVoicebank", request.toString()).getJSONObject("result");
+                    String installed = result.optString("installed", "");
+                    if (!installed.isEmpty()) {
+                        VoicebankInstaller.postProcess(new File(voiceDir, installed));
+                    }
+                    refreshAfterImport(installed);
+                } catch (Throwable error) {
+                    failImport(error);
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    cache.delete();
+                }
+            }
+        });
+    }
+
+    private void startImportTree(final Uri uri) {
+        if (engine == null) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        showImportProgress();
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String installed = VoicebankInstaller.copyTree(ChatActivity.this, uri, voiceDir,
+                            new VoicebankInstaller.Progress() {
+                                @Override
+                                public void onProgress(int percent, String label) {
+                                    updateImportProgress(percent, label);
+                                }
+                            });
+                    refreshAfterImport(installed);
+                } catch (Throwable error) {
+                    failImport(error);
+                }
+            }
+        });
+    }
+
+    private void refreshAfterImport(String installed) throws Throwable {
+        JSONObject list = callOk("reloadVoicebanks", null).getJSONObject("result");
+        applyVoicebanks(list);
+        final String name = installed == null ? "" : installed;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                dismissImportProgress();
+                renderVoicebanks();
+                sendButton.setEnabled(!banks.isEmpty());
+                updatePortrait();
+                Toast.makeText(ChatActivity.this, getString(R.string.import_done, name), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void showImportProgress() {
+        LinearProgressIndicator indicator = new LinearProgressIndicator(this);
+        indicator.setIndeterminate(true);
+        indicator.setMax(100);
+        int padding = dp(24);
+        FrameLayout container = new FrameLayout(this);
+        container.setPadding(padding, padding / 2, padding, 0);
+        container.addView(indicator, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        importDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.importing)
+                .setMessage(R.string.notice_import_hint)
+                .setView(container)
+                .setCancelable(false)
+                .create();
+        importDialog.show();
+    }
+
+    private void updateImportProgress(int percent, String label) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (importDialog != null && importDialog.isShowing()) {
+                    importDialog.setTitle(getString(R.string.import_installing_name, label));
+                }
+            }
+        });
+    }
+
+    private void dismissImportProgress() {
+        if (importDialog != null) {
+            importDialog.dismiss();
+            importDialog = null;
+        }
+    }
+
+    private void failImport(final Throwable error) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                dismissImportProgress();
+                new MaterialAlertDialogBuilder(ChatActivity.this)
+                        .setTitle(R.string.import_title)
+                        .setMessage(getString(R.string.import_failed, messageOf(error)))
+                        .setPositiveButton(R.string.close, null)
+                        .show();
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (uri == null) {
+            return;
+        }
+        if (requestCode == REQUEST_IMPORT_ZIP) {
+            startImportZip(uri);
+        } else if (requestCode == REQUEST_IMPORT_TREE) {
+            startImportTree(uri);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 工具
+    // ------------------------------------------------------------------
+
+    private JSONObject callOk(String method, String requestJson) throws JSONException {
+        if (engine == null) {
+            throw new IllegalStateException("engine is not ready");
+        }
+        String raw = engine.call(method, requestJson);
+        if (raw == null) {
+            throw new JSONException(method + ": no response");
+        }
+        JSONObject envelope = new JSONObject(raw);
+        if (!envelope.optBoolean("ok", false)) {
+            throw new IllegalStateException(envelope.optString("error", "unknown error"));
+        }
+        return envelope;
+    }
+
+    private void setStatus(final String text) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                statusView.setText(text);
+                statusView.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    private void fail(final String title, final Throwable error) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                sendButton.setEnabled(false);
+                String detail = messageOf(error);
+                String message = title.contains(detail) ? title : title + "\n\n" + detail;
+                new MaterialAlertDialogBuilder(ChatActivity.this)
+                        .setTitle(R.string.app_name)
+                        .setMessage(message)
+                        .setPositiveButton(R.string.close, null)
+                        .show();
+            }
+        });
+    }
+
+    private int getColorAttr(int attr) {
+        android.util.TypedValue value = new android.util.TypedValue();
+        getTheme().resolveAttribute(attr, value, true);
+        return value.data;
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density);
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String messageOf(Throwable error) {
+        String message = error.getMessage();
+        return message == null ? error.toString() : message;
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+
+    private void releasePlayer() {
+        if (player != null) {
+            try {
+                player.stop();
+            } catch (Exception ignored) {
+                // 停止前已经结束
+            }
+            player.release();
+            player = null;
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        paused = true;
+        stopConversation();
+    }
+
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopConversation();
+        dismissImportProgress();
+        if (portraitBitmap != null && !portraitBitmap.isRecycled()) {
+            portraitBitmap.recycle();
+            portraitBitmap = null;
+        }
+        final Engine closing = engine;
+        engine = null;
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (closing != null) {
+                    closing.close();
+                }
+            }
+        });
+    }
+}

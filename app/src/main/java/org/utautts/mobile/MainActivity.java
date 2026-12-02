@@ -196,6 +196,10 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean handleMenu(MenuItem item) {
         int id = item.getItemId();
+        if (id == R.id.action_chat) {
+            startActivity(new Intent(this, ChatActivity.class));
+            return true;
+        }
         if (id == R.id.action_import) {
             showImportDialog();
             return true;

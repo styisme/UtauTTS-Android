@@ -106,4 +106,16 @@
     <string name="msg_exported">書き出しました：%1$s</string>
     <string name="err_export">書き出しに失敗：%1$s</string>
     <string name="model_default">同梱モデル</string>
+    <string name="chat_hint">歌わせたい言葉を入力…</string>
+    <string name="chat_send">送信</string>
+    <string name="chat_stop">停止</string>
+    <string name="chat_portrait">声庫の立ち絵</string>
+    <string name="chat_empty">文章を送ると、文ごとに自動で改行・分割して順番に歌います。</string>
+    <string name="chat_synth">合成中…</string>
+    <string name="chat_speaking">再生中…</string>
+    <string name="chat_replay">タップで再生</string>
+    <string name="chat_failed">失敗: %1$s</string>
+    <string name="action_clear_chat">会話をクリア</string>
+    <string name="action_chat">会話モード</string>
+    <string name="action_single">単文モード</string>
 </resources>

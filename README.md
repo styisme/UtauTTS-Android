@@ -6,7 +6,7 @@
 
 > 把 [UtauTTS](https://github.com/yh2237/UtauTTS) 的 Go 合成引擎完整搬进 Android 的原生应用：离线运行，不需要 Qt、Termux 或任何外部运行时。
 
-[![Version](https://img.shields.io/badge/version-1.2.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -28,17 +28,24 @@
 
 ## 📦 版本与溯源
 
-当前版本：**v1.2.0**（`versionCode 10200`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：**v1.3.0**（`versionCode 10300`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 - **上游**：[yh2237/UtauTTS](https://github.com/yh2237/UtauTTS)（MIT）。Go 引擎、WORLD、Open JTalk、音源与模型均来自上游/官方发行包。
 - **v1.0.0**：最小可用移植。手工 `aapt2 + javac + d8 + apksigner` 构建，单个 Spinner + 文本框的极简界面。
 - **v1.1.0**：换成 Gradle + AGP，界面全面 MD3 化，加入中/英/日三语与声库导入，补齐分析预览、合成设置、音源详情。
 - **v1.2.0**：接入中文→日语音素器（`ja-zh`）、合成语言与模型下拉、USTX 导出，构建迁移到 GitHub Actions。
+- **v1.3.0**：主界面改为对话式（自动断句、逐句演唱），背景显示声库立绘。
 - **包名不变**（`org.utautts.mobile`），签名沿用同一 keystore，可直接覆盖安装 v1.0.0。
 
 ---
 
 ## ✨ 核心特性
+
+### 💬 对话式主界面（v1.3.0）
+- 输入一段话 → 自动断句 → **每句一个气泡、自动换行**，按顺序逐句合成并播放。
+- 朗读气泡显示读音与「合成中 / 朗读中 / 点击重播」，点气泡可单独重播。
+- **背景显示当前声库立绘**：朗读时提亮并轻微放大，读完恢复半透明；底部显示声库名（参考 OpenUtau）。
+- 顶部三个选择器保留：音源 / 合成语言 / 模型；菜单可清空对话、进入单句模式。
 
 ### 🎨 Material Design 3
 - `Theme.Material3.DayNight.NoActionBar`，含深色配色；Android 12+ 自动套用 **Material You 动态取色**。

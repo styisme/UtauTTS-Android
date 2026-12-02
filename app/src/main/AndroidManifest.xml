@@ -13,7 +13,7 @@
         android:theme="@style/Theme.UtauTTS">
 
         <activity
-            android:name=".MainActivity"
+            android:name=".ChatActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:exported="true"
             android:label="@string/app_name"
@@ -26,9 +26,18 @@
         </activity>
 
         <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:exported="false"
+            android:label="@string/action_single"
+            android:launchMode="singleTop"
+            android:parentActivityName=".ChatActivity"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
-            android:parentActivityName=".MainActivity"
+            android:parentActivityName=".ChatActivity"
             android:label="@string/settings_title" />
 
         <!-- API 32 以下で per-app locale を永続化するための AppCompat のフック -->

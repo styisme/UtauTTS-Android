@@ -106,4 +106,16 @@
     <string name="msg_exported">已导出：%1$s</string>
     <string name="err_export">导出失败：%1$s</string>
     <string name="model_default">内置模型</string>
+    <string name="chat_hint">输入想让她唱的话…</string>
+    <string name="chat_send">发送</string>
+    <string name="chat_stop">停止</string>
+    <string name="chat_portrait">声库立绘</string>
+    <string name="chat_empty">发送一段文字，会自动断句、每句换行，并按顺序逐句演唱。</string>
+    <string name="chat_synth">合成中…</string>
+    <string name="chat_speaking">朗读中…</string>
+    <string name="chat_replay">点击重播</string>
+    <string name="chat_failed">失败：%1$s</string>
+    <string name="action_clear_chat">清空对话</string>
+    <string name="action_chat">对话模式</string>
+    <string name="action_single">单句模式</string>
 </resources>

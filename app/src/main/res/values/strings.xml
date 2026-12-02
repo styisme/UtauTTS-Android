@@ -106,4 +106,16 @@
     <string name="msg_exported">Exported: %1$s</string>
     <string name="err_export">Export failed: %1$s</string>
     <string name="model_default">Built-in model</string>
+    <string name="chat_hint">Type a message…</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_stop">Stop</string>
+    <string name="chat_portrait">Voicebank character art</string>
+    <string name="chat_empty">Send a message: every sentence is split onto its own line and sung in order.</string>
+    <string name="chat_synth">Synthesizing…</string>
+    <string name="chat_speaking">Speaking…</string>
+    <string name="chat_replay">Tap to replay</string>
+    <string name="chat_failed">Failed: %1$s</string>
+    <string name="action_clear_chat">Clear conversation</string>
+    <string name="action_chat">Chat mode</string>
+    <string name="action_single">Single-sentence mode</string>
 </resources>

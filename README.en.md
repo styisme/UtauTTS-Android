@@ -6,7 +6,7 @@
 
 > A native Android port of [UtauTTS](https://github.com/yh2237/UtauTTS): the Go synthesis engine runs on-device — no Qt, no Termux, no external runtime.
 
-[![Version](https://img.shields.io/badge/version-1.2.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@ The build machine has no `/dev/kvm`, so **no on-device run was performed** — s
 
 ## 📦 Version & provenance
 
-Current: **v1.2.0** (`versionCode 10200`). Full history in [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.3.0** (`versionCode 10300`). Full history in [CHANGELOG.md](CHANGELOG.md).
 
 - Upstream: [yh2237/UtauTTS](https://github.com/yh2237/UtauTTS) (MIT).
 - v1.0.0 was a minimal port built by hand (`aapt2 + javac + d8 + apksigner`).
@@ -47,6 +47,13 @@ Current: **v1.2.0** (`versionCode 10200`). Full history in [CHANGELOG.md](CHANGE
 - **Synthesis settings** — the 9 visible engine settings (mora/pause/lead/intonation/boundary/
   stretch/pause context/timing warp/micro-prosody), stored and sent as the engine's `settings` map.
 - **Pipeline** — analyze (reading + mora count) → waveform synthesis → playback → export WAV.
+
+## 🆕 1.3.0 highlights
+
+- **Chat-style main screen**: each sentence gets its own bubble and is synthesized/played in order;
+  sentences are split automatically at punctuation and long clauses.
+- **Voicebank portrait in the background**, brightening while a line is spoken (OpenUtau-like).
+- Tap a spoken bubble to replay that sentence; single-sentence mode remains in the menu.
 
 ## 🆕 1.2.0 highlights
 
