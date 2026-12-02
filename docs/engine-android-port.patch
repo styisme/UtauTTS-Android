@@ -1,0 +1,1099 @@
+diff --git a/.gitignore b/.gitignore
+index a541394..3ba8d7d 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -33,3 +33,11 @@ AGENTS.md
+ !/models/reference/notices.json
+ /models/xls-r/
+ /models/wavlm/
++
++# Android port: 生成物（APK・交叉编译产物）
++/android/libs/
++/android/assets/
++/android/data/
++/android/build/
++/android/dist/
++/android/*.keystore
+diff --git a/android/AndroidManifest.xml b/android/AndroidManifest.xml
+new file mode 100644
+index 0000000..f23854d
+--- /dev/null
++++ b/android/AndroidManifest.xml
+@@ -0,0 +1,27 @@
++<?xml version="1.0" encoding="utf-8"?>
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    package="org.utautts.mobile">
++
++    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35" />
++
++    <application
++        android:allowBackup="false"
++        android:extractNativeLibs="true"
++        android:icon="@mipmap/ic_launcher"
++        android:label="@string/app_name"
++        android:largeHeap="true"
++        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
++
++        <activity
++            android:name=".MainActivity"
++            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
++            android:exported="true"
++            android:label="@string/app_name"
++            android:windowSoftInputMode="adjustResize">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity>
++    </application>
++</manifest>
+diff --git a/android/README.md b/android/README.md
+new file mode 100644
+index 0000000..5fb0845
+--- /dev/null
++++ b/android/README.md
+@@ -0,0 +1,102 @@
++# UtauTTS Android 移植
++
++把 [yh2237/UtauTTS](https://github.com/yh2237/UtauTTS) 的 Go 合成引擎完整搬到 Android，
++做成一个可直接安装的原生 APK：不需要 Qt、不需要 Termux、不需要外部运行时。
++
++## 最低兼容
++
++| 项目 | 值 |
++| --- | --- |
++| minSdkVersion | **21（Android 5.0 Lollipop）** |
++| targetSdkVersion | 35 |
++| ABI | `arm64-v8a`（64 位）、`armeabi-v7a`（32 位） |
++| 引擎运行时 | Go 1.27.4 `-buildmode=c-shared` |
++| 原生库 | WORLD、Open JTalk 用 NDK r27 交叉编译 |
++
++Android 5.0 是官方 Go 工具链的下限：Go 1.21 之后 `GOOS=android` 要求 API ≥ 21，
++所以 21 已经是这套引擎在 Android 上能做到的最低版本。
++
++## 架构
++
++```
++Java (MainActivity)
++  └─ Engine.java ── JNI ──► libutautts.so        (Go c-shared，JNI 入口在 cmd/utautts-android)
++                              ├─ internal/synth  （分析、韵律、渲染编排）
++                              ├─ internal/worldrender ──dlopen──► libutautts-world-engine.so
++                              ├─ internal/openjtalk  ──dlopen──► libutautts-openjtalk-engine.so
++                              └─ internal/prosody    （纯 Go TCN，无 ONNX 依赖）
++```
++
++- 合成结果写成 16-bit PCM WAV，Java 侧用 `MediaPlayer` 播放，`ACTION_CREATE_DOCUMENT` 导出。
++- 音源、韵律模型、Open JTalk 词典以 `assets/data.zip` 内置，首次启动解压到 `files/data`。
++- `libutautts-world-engine.so`、`libutautts-openjtalk-engine.so` 放在 `lib/<abi>/`，
++  由系统解压到 `nativeLibraryDir`，因此可以在 Android 10+ 的 W^X 限制下正常 `dlopen`。
++
++## 对上游源码的改动
++
++1. `internal/worldrender/world_engine_dlopen.go`、`internal/openjtalk/engine_dlopen.go`
++   - 构建标签加入 `android`，并补 `#cgo android LDFLAGS: -ldl`（Android 的 `libdl` 与 Linux 同接口）。
++2. `internal/worldrender/resolve.go`
++   - 新增 `SetEnginePath`，允许用绝对路径指定 WORLD 库（Android 无法按可执行文件位置找 `runtime/`）。
++3. `internal/native/engine.go`
++   - `Config` 新增 `world_engine_path`、`temp_dir`、`cache_dir`。
++   - `internal/native/paths_mobile.go` 把 `TMPDIR`/`XDG_CACHE_HOME`/`HOME` 指向应用可写目录，
++     否则 `os.MkdirTemp("", ...)` 在 Android 上会因为 `/tmp` 不存在而失败。
++4. `cmd/utautts-android/main.go`
++   - 新增 JNI 导出：`nativeCreate` / `nativeCall` / `nativeDestroy`，与桌面版 `cmd/utautts-native` 的
++     JSON-RPC 协议一致，直接复用 `internal/native`。
++5. `internal/worldrender/world_engine_unsupported.go`、`internal/openjtalk/engine_unsupported.go`
++   - 排除 `android && cgo`，避免与 dlopen 实现重复定义。
++
++C# / Qt 层完全没有移植：桌面 GUI 用的是 Qt Quick，Android 侧换成了原生 Java 界面。
++
++## 构建
++
++```bash
++# 1. 工具链（一次性）
++#    Go 1.27.4、JDK 17、Android SDK 35、NDK r27、CMake/Ninja
++
++# 2. 交叉编译 WORLD + Open JTalk（16KB 页对齐，兼容 Android 15 的 16KB 设备）
++cmake -S native -B build/native-android-arm64 -G Ninja \
++  -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
++  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
++  -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
++  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
++cmake --build build/native-android-arm64 -j
++
++# 3. 编译 Go 引擎（c-shared + JNI）
++GOOS=android GOARCH=arm64 CGO_ENABLED=1 \
++  CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang \
++  go build -buildmode=c-shared -trimpath \
++  -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" \
++  -o android/libs/arm64-v8a/libutautts.so ./cmd/utautts-android
++# armeabi-v7a 同理，GOARCH=arm GOARM=7，CC=armv7a-linux-androideabi21-clang
++
++# 4. 打资源包（音源 + 韵律模型 + JTalk 词典）
++cd android/data && zip -q -r -6 ../assets/data.zip voice models runtime
++
++# 5. 出 APK（aapt2 + javac + d8 + zipalign + apksigner，无需 Gradle）
++./android/build.sh      # 资源、dex、打包（耗时长，建议后台跑）
++./android/package.sh    # 对齐、签名、校验
++```
++
++产物：`android/dist/UtauTTS-android.apk`
++
++## 功能范围
++
++- 日语文本 → UTAU 音源波形合成（`waveform-synthesis`），默认韵律模型 `frame-intonation-tcn-v12`
++    - 内置音源：足立レイ ver3.5.0（与官方发行包一致，遵循其使用条款）
++- 音源列表自动扫描（`voice/` 下放新的 UTAU 音源文件夹即可，需重启应用）
++- 合成、试听、导出 WAV
++
++未包含：
++
++- `reference-matching`（Kokoro + WavLM 参考匹配）需要约 1 GB 的 ONNX 模型和 ONNX Runtime，
++  官方发行包中是单独的可选资源，本 APK 未内置；如需要可后续按同样方式加入 assets。
++- Qt 桌面 GUI、CLI、HTTP Server（Android 上意义不大）。
++
++## 已知限制
++
++- 首次启动要解压约 180 MB 数据，低端机可能需要几十秒。
++- 合成长文本时内存占用较高（模型 + 词典 + WORLD 缓存），已开启 `largeHeap`。
++- 只提供 ARM ABI；x86 模拟器需要自行补 `x86_64` 的编译产物。
+diff --git a/android/build.sh b/android/build.sh
+new file mode 100755
+index 0000000..c855fa8
+--- /dev/null
++++ b/android/build.sh
+@@ -0,0 +1,67 @@
++#!/usr/bin/env bash
++# UtauTTS Android APK 构建脚本（无需 Gradle，直接用 aapt2/javac/d8/apksigner）。
++set -euo pipefail
++
++SDK="${ANDROID_SDK_ROOT:-/home/user/android-sdk}"
++JDK="${JAVA_HOME:-/home/user/toolchains/jdk17}"
++BT="$SDK/build-tools/35.0.0"
++PLATFORM="$SDK/platforms/android-35/android.jar"
++HERE="$(cd "$(dirname "$0")" && pwd)"
++OUT="$HERE/build"
++DIST="$HERE/dist"
++
++export PATH="$JDK/bin:$PATH"
++rm -rf "$OUT" && mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$DIST"
++
++echo "== 1) 资源编译 =="
++"$BT/aapt2" compile --dir "$HERE/res" -o "$OUT/res.zip"
++
++echo "== 2) 资源链接（assets 不压缩，避免二次压缩）=="
++"$BT/aapt2" link \
++  -o "$OUT/base.apk" \
++  -I "$PLATFORM" \
++  --manifest "$HERE/AndroidManifest.xml" \
++  -R "$OUT/res.zip" \
++  --java "$OUT/gen" \
++  -A "$HERE/assets" \
++  -0 zip \
++  --min-sdk-version 21 \
++  --version-code 1 --version-name 1.0.0 \
++  --target-sdk-version 35 \
++  --auto-add-overlay
++
++echo "== 3) javac =="
++find "$HERE/src" "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
++"$JDK/bin/javac" -source 8 -target 8 -Xlint:-options -encoding UTF-8 \
++  -bootclasspath "$PLATFORM" -d "$OUT/classes" @"$OUT/sources.txt"
++
++echo "== 4) d8 =="
++find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
++"$BT/d8" --min-api 21 --lib "$PLATFORM" --output "$OUT/dex" @"$OUT/classes.txt"
++
++echo "== 5) 打包 dex 与 native 库 =="
++cd "$OUT"
++mkdir -p pkg
++unzip -q -o base.apk -d pkg
++cp dex/classes.dex pkg/classes.dex
++mkdir -p pkg/lib
++cp -a "$HERE/libs/." pkg/lib/
++# 去掉误入的生成头文件
++find pkg/lib -name '*.h' -delete
++rm -f "$OUT/unaligned.apk"
++(cd pkg && zip -q -r -X -0 "$OUT/unaligned.apk" .)
++
++echo "== 6) zipalign + 签名 =="
++"$BT/zipalign" -P 16 -f 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
++KEYSTORE="$HERE/utautts.keystore"
++if [ ! -f "$KEYSTORE" ]; then
++  "$JDK/bin/keytool" -genkeypair -keystore "$KEYSTORE" -alias utautts \
++    -keyalg RSA -keysize 2048 -validity 10000 \
++    -storepass utautts -keypass utautts \
++    -dname "CN=UtauTTS, OU=Android, O=UtauTTS, L=Tokyo, C=JP" >/dev/null 2>&1
++fi
++"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:utautts --key-pass pass:utautts \
++  --min-sdk-version 21 --out "$DIST/UtauTTS-android.apk" "$OUT/aligned.apk"
++"$BT/apksigner" verify --min-sdk-version 21 "$DIST/UtauTTS-android.apk"
++echo "== 完成: $DIST/UtauTTS-android.apk =="
++ls -la "$DIST"
+diff --git a/android/package.sh b/android/package.sh
+new file mode 100755
+index 0000000..d5250e3
+--- /dev/null
++++ b/android/package.sh
+@@ -0,0 +1,33 @@
++#!/usr/bin/env bash
++# 5) 打包 dex 与 native 库、对齐、签名
++set -euo pipefail
++SDK=/home/user/android-sdk
++JDK=/home/user/toolchains/jdk17
++BT="$SDK/build-tools/35.0.0"
++PLATFORM="$SDK/platforms/android-35/android.jar"
++HERE="$(cd "$(dirname "$0")" && pwd)"
++OUT="$HERE/build"
++DIST="$HERE/dist"
++export PATH="$JDK/bin:$PATH"
++cd "$OUT"
++rm -rf pkg aligned.apk unaligned.apk
++mkdir -p pkg
++unzip -q -o base.apk -d pkg
++cp dex/classes.dex pkg/classes.dex
++mkdir -p pkg/lib
++cp -a "$HERE/libs/." pkg/lib/
++find pkg/lib -name '*.h' -delete
++(cd pkg && zip -q -r -X -0 "$OUT/unaligned.apk" .)
++"$BT/zipalign" -P 16 -f 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
++KEYSTORE="$HERE/utautts.keystore"
++if [ ! -f "$KEYSTORE" ]; then
++  "$JDK/bin/keytool" -genkeypair -keystore "$KEYSTORE" -alias utautts \
++    -keyalg RSA -keysize 2048 -validity 10000 \
++    -storepass utautts -keypass utautts \
++    -dname "CN=UtauTTS, OU=Android, O=UtauTTS, L=Tokyo, C=JP" >/dev/null 2>&1
++fi
++"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:utautts --key-pass pass:utautts \
++  --min-sdk-version 21 --out "$DIST/UtauTTS-android.apk" "$OUT/aligned.apk"
++"$BT/apksigner" verify --min-sdk-version 21 "$DIST/UtauTTS-android.apk"
++echo FINISHED
++ls -la "$DIST"
+diff --git a/android/res/layout/activity_main.xml b/android/res/layout/activity_main.xml
+new file mode 100644
+index 0000000..42f436c
+--- /dev/null
++++ b/android/res/layout/activity_main.xml
+@@ -0,0 +1,78 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:orientation="vertical"
++    android:padding="16dp"
++    android:fitsSystemWindows="true">
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:text="@string/app_name"
++        android:textSize="22sp"
++        android:textStyle="bold" />
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="4dp"
++        android:text="@string/voice_label"
++        android:textSize="13sp" />
++
++    <Spinner
++        android:id="@+id/voice_spinner"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content" />
++
++    <EditText
++        android:id="@+id/text_input"
++        android:layout_width="match_parent"
++        android:layout_height="0dp"
++        android:layout_weight="1"
++        android:layout_marginTop="12dp"
++        android:gravity="top|start"
++        android:hint="@string/text_hint"
++        android:inputType="textMultiLine"
++        android:minLines="4"
++        android:textSize="16sp" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="12dp"
++        android:orientation="horizontal">
++
++        <Button
++            android:id="@+id/synthesize"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/synthesize" />
++
++        <Button
++            android:id="@+id/save"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:layout_marginStart="8dp"
++            android:text="@string/save" />
++    </LinearLayout>
++
++    <ProgressBar
++        android:id="@+id/progress"
++        style="?android:attr/progressBarStyleHorizontal"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:indeterminate="true"
++        android:visibility="gone" />
++
++    <TextView
++        android:id="@+id/status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:text="@string/status_starting"
++        android:textSize="13sp" />
++</LinearLayout>
+diff --git a/android/res/mipmap-xxxhdpi/ic_launcher.png b/android/res/mipmap-xxxhdpi/ic_launcher.png
+new file mode 100644
+index 0000000..cee4b12
+Binary files /dev/null and b/android/res/mipmap-xxxhdpi/ic_launcher.png differ
+diff --git a/android/res/values/strings.xml b/android/res/values/strings.xml
+new file mode 100644
+index 0000000..a65e412
+--- /dev/null
++++ b/android/res/values/strings.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name">UtauTTS</string>
++    <string name="voice_label">音源</string>
++    <string name="text_hint">読み上げる文章を入力</string>
++    <string name="synthesize">合成して再生</string>
++    <string name="save">WAV を保存</string>
++    <string name="status_starting">起動しています…</string>
++</resources>
+diff --git a/android/src/org/utautts/mobile/Engine.java b/android/src/org/utautts/mobile/Engine.java
+new file mode 100644
+index 0000000..25ebee6
+--- /dev/null
++++ b/android/src/org/utautts/mobile/Engine.java
+@@ -0,0 +1,45 @@
++package org.utautts.mobile;
++
++import java.nio.charset.StandardCharsets;
++
++/**
++ * Go 引擎（libutautts.so）の薄いラッパ。
++ * nativeCreate でハンドルを作り、nativeCall にメソッド名と JSON を渡す。
++ */
++public final class Engine {
++    static {
++        System.loadLibrary("utautts");
++    }
++
++    private long handle;
++
++    public Engine(String configJson) {
++        handle = nativeCreate(configJson == null ? "{}" : configJson);
++        if (handle == 0) {
++            throw new IllegalStateException("engine initialization failed");
++        }
++    }
++
++    /** メソッドを呼び、レスポンス JSON を返す。 */
++    public String call(String method, String requestJson) {
++        if (handle == 0) {
++            throw new IllegalStateException("engine is closed");
++        }
++        byte[] raw = nativeCall(handle, method, requestJson == null ? "" : requestJson);
++        return raw == null ? null : new String(raw, StandardCharsets.UTF_8);
++    }
++
++    public void close() {
++        if (handle != 0) {
++            long value = handle;
++            handle = 0;
++            nativeDestroy(value);
++        }
++    }
++
++    private static native long nativeCreate(String config);
++
++    private static native byte[] nativeCall(long handle, String method, String json);
++
++    private static native void nativeDestroy(long handle);
++}
+diff --git a/android/src/org/utautts/mobile/MainActivity.java b/android/src/org/utautts/mobile/MainActivity.java
+new file mode 100644
+index 0000000..c4ce6ae
+--- /dev/null
++++ b/android/src/org/utautts/mobile/MainActivity.java
+@@ -0,0 +1,397 @@
++package org.utautts.mobile;
++
++import android.app.Activity;
++import android.content.Intent;
++import android.media.MediaPlayer;
++import android.net.Uri;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.view.View;
++import android.widget.AdapterView;
++import android.widget.ArrayAdapter;
++import android.widget.Button;
++import android.widget.EditText;
++import android.widget.ProgressBar;
++import android.widget.Spinner;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.BufferedInputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++/**
++ * UtauTTS の最小 GUI。音源を選び、文章を入力し、合成して再生・WAV 保存する。
++ * エンジンは Go の libutautts.so を JNI 経由で呼ぶ。
++ */
++public class MainActivity extends Activity {
++    private static final String ASSET_ZIP = "data.zip";
++    private static final String DATA_VERSION = "1";
++    private static final String VERSION_MARKER = "data-version.txt";
++    private static final int REQUEST_SAVE_WAV = 1001;
++
++    private final ExecutorService worker = Executors.newSingleThreadExecutor();
++    private final Handler main = new Handler(Looper.getMainLooper());
++
++    private Engine engine;
++    private File dataDir;
++    private File outWav;
++    private MediaPlayer player;
++
++    private Spinner voiceSpinner;
++    private EditText textInput;
++    private TextView statusView;
++    private Button synthButton;
++    private Button saveButton;
++    private ProgressBar progress;
++
++    private final List<String> voiceIds = new ArrayList<>();
++    private final List<String> voiceNames = new ArrayList<>();
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        setContentView(R.layout.activity_main);
++        voiceSpinner = (Spinner) findViewById(R.id.voice_spinner);
++        textInput = (EditText) findViewById(R.id.text_input);
++        statusView = (TextView) findViewById(R.id.status);
++        synthButton = (Button) findViewById(R.id.synthesize);
++        saveButton = (Button) findViewById(R.id.save);
++        progress = (ProgressBar) findViewById(R.id.progress);
++
++        synthButton.setEnabled(false);
++        saveButton.setEnabled(false);
++
++        synthButton.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                synthesize();
++            }
++        });
++        saveButton.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                saveWav();
++            }
++        });
++
++        worker.execute(new Runnable() {
++            @Override
++            public void run() {
++                initialize();
++            }
++        });
++    }
++
++    /** 音源データの展開とエンジン起動。重いのでワーカースレッドで行う。 */
++    private void initialize() {
++        try {
++            setStatus("データを準備しています…");
++            dataDir = new File(getFilesDir(), "data");
++            if (!dataDir.isDirectory() || !new File(dataDir, VERSION_MARKER).isFile()) {
++                extractAssets();
++            }
++            setStatus("エンジンを起動しています…");
++            engine = new Engine(buildConfig().toString());
++            JSONObject voicebanks = callOk("voicebanks", null).getJSONObject("result");
++            JSONArray list = voicebanks.getJSONArray("voicebanks");
++            for (int i = 0; i < list.length(); i++) {
++                JSONObject item = list.getJSONObject(i);
++                voiceIds.add(item.getString("id"));
++                voiceNames.add(item.getString("name"));
++            }
++            if (voiceIds.isEmpty()) {
++                throw new IllegalStateException("音源が見つかりません");
++            }
++            main.post(new Runnable() {
++                @Override
++                public void run() {
++                    ArrayAdapter<String> adapter = new ArrayAdapter<>(
++                            MainActivity.this, android.R.layout.simple_spinner_item, voiceNames);
++                    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
++                    voiceSpinner.setAdapter(adapter);
++                    voiceSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
++                        @Override
++                        public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
++                            updateReady();
++                        }
++
++                        @Override
++                        public void onNothingSelected(AdapterView<?> parent) {
++                        }
++                    });
++                    synthButton.setEnabled(true);
++                    setBusy(false);
++                    setStatus("準備完了。" + voiceNames.size() + " 個の音源を読み込みました。");
++                    textInput.setText("こんにちは、今日はいい天気ですね。");
++                }
++            });
++        } catch (Throwable error) {
++            fail("初期化に失敗しました", error);
++        }
++    }
++
++    /** APK 内の data.zip を files/data へ展開する。 */
++    private void extractAssets() throws Exception {
++        File base = getFilesDir();
++        File staging = new File(base, "data.tmp");
++        deleteRecursively(staging);
++        staging.mkdirs();
++        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(
++                getAssets().open(ASSET_ZIP), 1 << 16))) {
++            byte[] buffer = new byte[1 << 16];
++            ZipEntry entry;
++            int files = 0;
++            while ((entry = zip.getNextEntry()) != null) {
++                String name = entry.getName();
++                if (name.contains("..")) {
++                    continue;
++                }
++                File target = new File(staging, name);
++                if (entry.isDirectory()) {
++                    target.mkdirs();
++                    continue;
++                }
++                File parent = target.getParentFile();
++                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
++                    throw new IOException("mkdirs failed: " + parent);
++                }
++                try (OutputStream out = new FileOutputStream(target)) {
++                    int read;
++                    while ((read = zip.read(buffer)) > 0) {
++                        out.write(buffer, 0, read);
++                    }
++                }
++                files++;
++                if (files % 100 == 0) {
++                    setStatus("データを展開しています… (" + files + " ファイル)");
++                }
++            }
++        }
++        deleteRecursively(dataDir);
++        if (!staging.renameTo(dataDir)) {
++            throw new IOException("データの配置に失敗しました");
++        }
++        try (FileOutputStream marker = new FileOutputStream(new File(dataDir, VERSION_MARKER))) {
++            marker.write(DATA_VERSION.getBytes("UTF-8"));
++        }
++    }
++
++    private JSONObject buildConfig() throws JSONException {
++        JSONObject config = new JSONObject();
++        config.put("voice_dir", new File(dataDir, "voice").getAbsolutePath());
++        config.put("openjtalk_dictionary",
++                new File(dataDir, "runtime/open_jtalk_dic_utf_8-1.11").getAbsolutePath());
++        config.put("openjtalk_path", new File(getApplicationInfo().nativeLibraryDir,
++                "libutautts-openjtalk-engine.so").getAbsolutePath());
++        config.put("world_engine_path", new File(getApplicationInfo().nativeLibraryDir,
++                "libutautts-world-engine.so").getAbsolutePath());
++        JSONArray models = new JSONArray();
++        models.put(new File(dataDir, "models").getAbsolutePath());
++        config.put("model_directories", models);
++        config.put("temp_dir", new File(getCacheDir(), "tmp").getAbsolutePath());
++        config.put("cache_dir", getCacheDir().getAbsolutePath());
++        return config;
++    }
++
++    private void synthesize() {
++        final String text = textInput.getText().toString().trim();
++        if (text.isEmpty()) {
++            Toast.makeText(this, "文章を入力してください", Toast.LENGTH_SHORT).show();
++            return;
++        }
++        if (engine == null) {
++            return;
++        }
++        final String voicebankId = voiceIds.get(Math.max(0, voiceSpinner.getSelectedItemPosition()));
++        setBusy(true);
++        setStatus("合成しています…");
++        worker.execute(new Runnable() {
++            @Override
++            public void run() {
++                try {
++                    File output = new File(getCacheDir(), "utautts-out.wav");
++                    JSONObject request = new JSONObject();
++                    request.put("text", text);
++                    request.put("language", "ja");
++                    request.put("voicebank_id", voicebankId);
++                    request.put("method", "waveform-synthesis");
++                    request.put("output_path", output.getAbsolutePath());
++                    JSONArray models = callOk("models", null).getJSONObject("result").optJSONArray("models");
++                    if (models != null && models.length() > 0) {
++                        request.put("model_id", models.getJSONObject(0).getString("id"));
++                    }
++                    JSONObject result = callOk("synthesize", request.toString()).getJSONObject("result");
++                    outWav = new File(result.getString("output_path"));
++                    final String reading = result.optString("reading", "");
++                    final double duration = result.optDouble("duration_ms", 0);
++                    main.post(new Runnable() {
++                        @Override
++                        public void run() {
++                            setBusy(false);
++                            saveButton.setEnabled(outWav.isFile());
++                            setStatus(String.format("読み: %s\n長さ: %.2f 秒", reading, duration / 1000));
++                            play(outWav);
++                        }
++                    });
++                } catch (Throwable error) {
++                    fail("合成に失敗しました", error);
++                }
++            }
++        });
++    }
++
++    private void play(File file) {
++        try {
++            if (player != null) {
++                player.release();
++                player = null;
++            }
++            player = new MediaPlayer();
++            player.setDataSource(file.getAbsolutePath());
++            player.prepare();
++            player.start();
++        } catch (Exception error) {
++            Toast.makeText(this, "再生できません: " + error.getMessage(), Toast.LENGTH_LONG).show();
++        }
++    }
++
++    private void saveWav() {
++        if (outWav == null || !outWav.isFile()) {
++            return;
++        }
++        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
++        intent.addCategory(Intent.CATEGORY_OPENABLE);
++        intent.setType("audio/wav");
++        intent.putExtra(Intent.EXTRA_TITLE, "utautts.wav");
++        startActivityForResult(intent, REQUEST_SAVE_WAV);
++    }
++
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode != REQUEST_SAVE_WAV || resultCode != RESULT_OK || data == null) {
++            return;
++        }
++        final Uri target = data.getData();
++        if (target == null || outWav == null) {
++            return;
++        }
++        worker.execute(new Runnable() {
++            @Override
++            public void run() {
++                try (InputStream input = new FileInputStream(outWav);
++                     OutputStream output = getContentResolver().openOutputStream(target)) {
++                    if (output == null) {
++                        throw new IOException("保存先を開けません");
++                    }
++                    byte[] buffer = new byte[1 << 16];
++                    int read;
++                    while ((read = input.read(buffer)) > 0) {
++                        output.write(buffer, 0, read);
++                    }
++                    main.post(new Runnable() {
++                        @Override
++                        public void run() {
++                            Toast.makeText(MainActivity.this, "WAV を保存しました", Toast.LENGTH_LONG).show();
++                        }
++                    });
++                } catch (Throwable error) {
++                    fail("保存に失敗しました", error);
++                }
++            }
++        });
++    }
++
++    /** エンベロープ {"ok":..,"result":..} を検査し、ok なら JSON 全体を返す。 */
++    private JSONObject callOk(String method, String requestJson) throws JSONException {
++        String raw = engine.call(method, requestJson);
++        if (raw == null) {
++            throw new JSONException(method + ": no response");
++        }
++        JSONObject envelope = new JSONObject(raw);
++        if (!envelope.optBoolean("ok", false)) {
++            throw new IllegalStateException(method + ": " + envelope.optString("error", "unknown error"));
++        }
++        return envelope;
++    }
++
++    private void updateReady() {
++        if (engine != null) {
++            synthButton.setEnabled(true);
++        }
++    }
++
++    private void setBusy(boolean busy) {
++        progress.setVisibility(busy ? View.VISIBLE : View.GONE);
++        synthButton.setEnabled(!busy);
++    }
++
++    private void setStatus(final String text) {
++        main.post(new Runnable() {
++            @Override
++            public void run() {
++                statusView.setText(text);
++            }
++        });
++    }
++
++    private void fail(final String title, final Throwable error) {
++        main.post(new Runnable() {
++            @Override
++            public void run() {
++                setBusy(false);
++                String message = error.getMessage();
++                statusView.setText(title + "\n" + (message == null ? error.toString() : message));
++                Toast.makeText(MainActivity.this, title, Toast.LENGTH_LONG).show();
++            }
++        });
++    }
++
++    private static void deleteRecursively(File file) {
++        if (file == null || !file.exists()) {
++            return;
++        }
++        File[] children = file.listFiles();
++        if (children != null) {
++            for (File child : children) {
++                deleteRecursively(child);
++            }
++        }
++        file.delete();
++    }
++
++    @Override
++    protected void onDestroy() {
++        super.onDestroy();
++        if (player != null) {
++            player.release();
++            player = null;
++        }
++        final Engine closing = engine;
++        engine = null;
++        worker.execute(new Runnable() {
++            @Override
++            public void run() {
++                if (closing != null) {
++                    closing.close();
++                }
++            }
++        });
++    }
++}
+diff --git a/cmd/utautts-android/main.go b/cmd/utautts-android/main.go
+new file mode 100644
+index 0000000..38207db
+--- /dev/null
++++ b/cmd/utautts-android/main.go
+@@ -0,0 +1,114 @@
++//go:build android
++
++// Package main は Android の Java 層から呼ぶ JNI 入口。
++// c-shared で libutautts.so を作り、System.loadLibrary("utautts") で読み込む。
++package main
++
++/*
++#include <jni.h>
++#include <stdlib.h>
++#include <string.h>
++
++// Java の String を NUL 終端した UTF-8 のコピーに変換する。失敗時は NULL。
++static char* utt_jstring_copy(JNIEnv* env, jstring value) {
++  if (value == NULL) return NULL;
++  const char* chars = (*env)->GetStringUTFChars(env, value, NULL);
++  if (chars == NULL) return NULL;
++  size_t length = strlen(chars);
++  char* copy = (char*)malloc(length + 1);
++  if (copy != NULL) memcpy(copy, chars, length + 1);
++  (*env)->ReleaseStringUTFChars(env, value, chars);
++  return copy;
++}
++
++// 結果 JSON を byte[] で返す。Java 側で UTF-8 として復号する。
++static jbyteArray utt_jbyte_array(JNIEnv* env, const char* data, size_t length) {
++  jbyteArray array = (*env)->NewByteArray(env, (jsize)length);
++  if (array == NULL) return NULL;
++  (*env)->SetByteArrayRegion(env, array, 0, (jsize)length, (const jbyte*)data);
++  return array;
++}
++*/
++import "C"
++
++import (
++	"encoding/json"
++	"runtime/cgo"
++	"unsafe"
++
++	"github.com/yh2237/UtauTTS/internal/native"
++)
++
++type response struct {
++	OK     bool            `json:"ok"`
++	Result json.RawMessage `json:"result,omitempty"`
++	Error  string          `json:"error,omitempty"`
++}
++
++//export Java_org_utautts_mobile_Engine_nativeCreate
++func Java_org_utautts_mobile_Engine_nativeCreate(env *C.JNIEnv, clazz C.jclass, config C.jstring) C.jlong {
++	defer func() { _ = recover() }()
++	cConfig := C.utt_jstring_copy(env, config)
++	if cConfig == nil {
++		return 0
++	}
++	defer C.free(unsafe.Pointer(cConfig))
++	engine, err := native.NewJSON([]byte(C.GoString(cConfig)))
++	if err != nil {
++		return 0
++	}
++	return C.jlong(cgo.NewHandle(engine))
++}
++
++//export Java_org_utautts_mobile_Engine_nativeCall
++func Java_org_utautts_mobile_Engine_nativeCall(env *C.JNIEnv, clazz C.jclass, handle C.jlong, method C.jstring, request C.jstring) C.jbyteArray {
++	answer := response{}
++	defer func() {
++		if recovered := recover(); recovered != nil {
++			answer = response{Error: "invalid native engine handle"}
++		}
++	}()
++	engine, ok := cgo.Handle(uintptr(handle)).Value().(*native.Engine)
++	if !ok {
++		answer.Error = "invalid native engine"
++	} else {
++		cMethod := C.utt_jstring_copy(env, method)
++		cRequest := C.utt_jstring_copy(env, request)
++		name := ""
++		payload := ""
++		if cMethod != nil {
++			name = C.GoString(cMethod)
++			C.free(unsafe.Pointer(cMethod))
++		}
++		if cRequest != nil {
++			payload = C.GoString(cRequest)
++			C.free(unsafe.Pointer(cRequest))
++		}
++		result, err := engine.Call(name, []byte(payload))
++		if err != nil {
++			answer.Error = err.Error()
++		} else {
++			answer.OK = true
++			answer.Result = result
++		}
++	}
++	data, err := json.Marshal(answer)
++	if err != nil {
++		data = []byte(`{"ok":false,"error":"encode response"}`)
++	}
++	cData := C.CBytes(data)
++	if cData == nil {
++		var empty C.jbyteArray
++		return empty
++	}
++	defer C.free(cData)
++	return C.utt_jbyte_array(env, (*C.char)(cData), C.size_t(len(data)))
++}
++
++//export Java_org_utautts_mobile_Engine_nativeDestroy
++func Java_org_utautts_mobile_Engine_nativeDestroy(env *C.JNIEnv, clazz C.jclass, handle C.jlong) {
++	defer func() { _ = recover() }()
++	cgo.Handle(uintptr(handle)).Delete()
++}
++
++func main() {}
+diff --git a/internal/native/engine.go b/internal/native/engine.go
+index c060276..b480536 100644
+--- a/internal/native/engine.go
++++ b/internal/native/engine.go
+@@ -19,6 +19,7 @@ import (
+ 	"github.com/yh2237/UtauTTS/internal/settings"
+ 	"github.com/yh2237/UtauTTS/internal/synth"
+ 	"github.com/yh2237/UtauTTS/internal/voicebank"
++	"github.com/yh2237/UtauTTS/internal/worldrender"
+ )
+ 
+ type Config struct {
+@@ -26,6 +27,11 @@ type Config struct {
+ 	OpenJTalkPath       string   `json:"openjtalk_path"`
+ 	OpenJTalkDictionary string   `json:"openjtalk_dictionary"`
+ 	ModelDirectories    []string `json:"model_directories,omitempty"`
++	// WorldEnginePath は WORLD ライブラリの明示パス。空なら実行ファイル基準で探索する。
++	WorldEnginePath string `json:"world_engine_path,omitempty"`
++	// TempDir と CacheDir は、TMPDIR やキャッシュの既定値が使えない環境向けの上書き。
++	TempDir  string `json:"temp_dir,omitempty"`
++	CacheDir string `json:"cache_dir,omitempty"`
+ }
+ 
+ type Engine struct {
+@@ -43,6 +49,10 @@ type Engine struct {
+ }
+ 
+ func New(config Config) (*Engine, error) {
++	if config.WorldEnginePath != "" {
++		worldrender.SetEnginePath(config.WorldEnginePath)
++	}
++	prepareMobilePaths(config)
+ 	config.VoiceDir = voicebank.ResolveDirectory(config.VoiceDir)
+ 	engine := &Engine{config: config, voicebanks: voicebank.NewLibrary(config.VoiceDir)}
+ 	engine.ctx, engine.cancel = context.WithCancel(context.Background())
+diff --git a/internal/native/paths_mobile.go b/internal/native/paths_mobile.go
+new file mode 100644
+index 0000000..1156fd8
+--- /dev/null
++++ b/internal/native/paths_mobile.go
+@@ -0,0 +1,20 @@
++package native
++
++import "os"
++
++// prepareMobilePaths は TMPDIR や HOME の既定値が使えない環境（Android など）で、
++// 書き込み可能なディレクトリを一時ファイルとキャッシュの置き場所として設定する。
++// 未指定なら何もしないので、デスクトップの挙動は変わらない。
++func prepareMobilePaths(config Config) {
++	if config.TempDir != "" {
++		_ = os.MkdirAll(config.TempDir, 0o700)
++		os.Setenv("TMPDIR", config.TempDir)
++		os.Setenv("TMP", config.TempDir)
++		os.Setenv("TEMP", config.TempDir)
++	}
++	if config.CacheDir != "" {
++		_ = os.MkdirAll(config.CacheDir, 0o700)
++		os.Setenv("XDG_CACHE_HOME", config.CacheDir)
++		os.Setenv("HOME", config.CacheDir)
++	}
++}
+diff --git a/internal/openjtalk/engine_cgo.go b/internal/openjtalk/engine_dlopen.go
+similarity index 97%
+rename from internal/openjtalk/engine_cgo.go
+rename to internal/openjtalk/engine_dlopen.go
+index ca0edb2..07a8726 100644
+--- a/internal/openjtalk/engine_cgo.go
++++ b/internal/openjtalk/engine_dlopen.go
+@@ -1,9 +1,10 @@
+-//go:build (linux || darwin) && cgo
++//go:build (linux || darwin || android) && cgo
+ 
+ package openjtalk
+ 
+ /*
+ #cgo linux LDFLAGS: -ldl
++#cgo android LDFLAGS: -ldl
+ #include <dlfcn.h>
+ #include <stdlib.h>
+ 
+diff --git a/internal/openjtalk/engine_unsupported.go b/internal/openjtalk/engine_unsupported.go
+index db5b521..d11c3ed 100644
+--- a/internal/openjtalk/engine_unsupported.go
++++ b/internal/openjtalk/engine_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !js && !windows && !((linux || darwin) && cgo)
++//go:build !js && !windows && !((linux || darwin || android) && cgo)
+ 
+ package openjtalk
+ 
+diff --git a/internal/worldrender/resolve.go b/internal/worldrender/resolve.go
+index 2f950b5..9b63eef 100644
+--- a/internal/worldrender/resolve.go
++++ b/internal/worldrender/resolve.go
+@@ -2,9 +2,34 @@
+ 
+ package worldrender
+ 
+-import "github.com/yh2237/UtauTTS/internal/runtimepath"
++import (
++	"sync"
++
++	"github.com/yh2237/UtauTTS/internal/runtimepath"
++)
++
++// enginePath は、モバイルなど実行ファイル基準の探索が使えない環境で
++// WORLD ライブラリの絶対パスを明示するための上書き値。
++var enginePath struct {
++	sync.RWMutex
++	value string
++}
++
++// SetEnginePath は WORLD ライブラリの明示パスを設定する。空文字で既定探索に戻す。
++// Android など runtime/ を実行ファイル隣に置けない環境から呼ぶ。
++func SetEnginePath(path string) {
++	enginePath.Lock()
++	enginePath.value = path
++	enginePath.Unlock()
++}
+ 
+ // ResolveEnginePathは、WORLDのライブラリをruntimeから探す。
+ func ResolveEnginePath() (string, error) {
++	enginePath.RLock()
++	configured := enginePath.value
++	enginePath.RUnlock()
++	if configured != "" {
++		return configured, nil
++	}
+ 	return runtimepath.Find("", runtimepath.LibraryName("utautts-world-engine"), false)
+ }
+diff --git a/internal/worldrender/world_engine_linux.go b/internal/worldrender/world_engine_dlopen.go
+similarity index 99%
+rename from internal/worldrender/world_engine_linux.go
+rename to internal/worldrender/world_engine_dlopen.go
+index e2da48d..e5818cb 100644
+--- a/internal/worldrender/world_engine_linux.go
++++ b/internal/worldrender/world_engine_dlopen.go
+@@ -1,4 +1,4 @@
+-//go:build linux && cgo
++//go:build (linux || android) && cgo
+ 
+ package worldrender
+ 
+diff --git a/internal/worldrender/world_engine_unsupported.go b/internal/worldrender/world_engine_unsupported.go
+index 130e647..c5a04cc 100644
+--- a/internal/worldrender/world_engine_unsupported.go
++++ b/internal/worldrender/world_engine_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !js && !windows && ((!linux && !darwin) || !cgo)
++//go:build !js && !windows && ((!linux && !darwin && !android) || !cgo)
+ 
+ package worldrender
+ 
