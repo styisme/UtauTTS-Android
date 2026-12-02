@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UtauTTS</string>
+
+    <string name="action_import">导入声库</string>
+    <string name="action_language">语言</string>
+    <string name="action_settings">合成设置</string>
+    <string name="action_about">关于</string>
+
+    <string name="label_voicebank">音源</string>
+    <string name="label_text">文本</string>
+    <string name="hint_text">请输入要合成的文本</string>
+    <string name="hint_voicebank">请选择音源</string>
+
+    <string name="action_analyze">分析</string>
+    <string name="action_synthesize">合成并播放</string>
+    <string name="action_save">另存为 WAV</string>
+
+    <string name="status_extract">正在解压内置数据…</string>
+    <string name="status_extract_count">正在解压内置数据… %1$d / %2$d</string>
+    <string name="status_engine">正在启动合成引擎…</string>
+    <string name="status_ready">引擎已就绪</string>
+    <string name="status_ready_voicebank">引擎已就绪 · %1$d 个音源</string>
+    <string name="status_not_ready">引擎未就绪</string>
+    <string name="status_synthesizing">正在合成…</string>
+
+    <string name="err_text_required">请先输入文本</string>
+    <string name="err_engine">引擎调用失败：%1$s</string>
+    <string name="err_save">保存失败：%1$s</string>
+    <string name="msg_saved">已保存：%1$s</string>
+
+    <string name="result_title">结果</string>
+    <string name="result_reading">读音</string>
+    <string name="result_duration">时长</string>
+    <string name="result_info">详情</string>
+    <string name="empty_value">—</string>
+
+    <string name="import_title">导入声库</string>
+    <string name="import_message">请选择声库来源。</string>
+    <string name="import_zip">ZIP / UAR 压缩包</string>
+    <string name="import_folder">文件夹</string>
+    <string name="import_zip_pick">选择压缩包</string>
+    <string name="import_folder_pick">选择声库文件夹</string>
+    <string name="importing">正在安装…</string>
+    <string name="import_installing_name">正在安装 %1$s</string>
+    <string name="import_done">已安装：%1$s</string>
+    <string name="import_failed">安装失败：%1$s</string>
+    <string name="import_exists">“%1$s” 已存在，将安装为 “%2$s”</string>
+    <string name="notice_import_hint">提示：UTAU 声库常见为 .zip 或 .uar，Shift-JIS 文件名已自动处理。</string>
+
+    <string name="settings_title">合成设置</string>
+    <string name="section_timing">时长</string>
+    <string name="section_prosody">语调</string>
+    <string name="section_waveform">波形</string>
+    <string name="settings_mora">单元音时长</string>
+    <string name="settings_mora_desc">单个モーラ（音节）的长度</string>
+    <string name="settings_pause">停顿时长</string>
+    <string name="settings_pause_desc">句间插入的静音长度</string>
+    <string name="settings_lead">前置留白</string>
+    <string name="settings_lead_desc">第一个音节之前的静音</string>
+    <string name="settings_intonation">语调强度</string>
+    <string name="settings_intonation_desc">F0 起伏范围的倍数</string>
+    <string name="settings_boundary">边界声调</string>
+    <string name="settings_stretch">拉伸适配</string>
+    <string name="settings_pause_context">停顿上下文</string>
+    <string name="settings_timing_warp">时域弯曲</string>
+    <string name="settings_microprosody">微观韵律</string>
+    <string name="settings_reset">恢复默认值</string>
+    <string name="settings_engine_defaults">未修改的项保持引擎默认值。</string>
+    <string name="settings_ms">%1$d 毫秒</string>
+    <string name="settings_x">%1$s 倍</string>
+
+    <string name="detail_title">音源详情</string>
+    <string name="detail_name">名称</string>
+    <string name="detail_kind">类型</string>
+    <string name="detail_language">语言</string>
+    <string name="detail_phonemizer">音素化器</string>
+    <string name="detail_aliases">别名条目</string>
+    <string name="detail_path">路径</string>
+
+    <string name="voicebank_none">未找到音源</string>
+    <string name="voicebank_count">%1$d 个音源</string>
+
+    <string name="lang_title">应用语言</string>
+    <string name="lang_auto">跟随系统</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_current">当前：%1$s</string>
+
+    <string name="close">关闭</string>
+    <string name="cancel">取消</string>
+    <string name="processing">处理中…</string>
+    <string name="about_message">UtauTTS %1$s\nGo 引擎 + WORLD + Open JTalk\n可用音源 %2$d 个</string>
+    <string name="demo_text">你好，今天天气不错。</string>
+    <string name="detail_oto">OTO 文件</string>
+    <string name="detail_phonemes">音素数</string>
+</resources>

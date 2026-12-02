@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UtauTTS</string>
+
+    <string name="action_import">ボイスバンクを取り込む</string>
+    <string name="action_language">言語</string>
+    <string name="action_settings">合成設定</string>
+    <string name="action_about">このアプリについて</string>
+
+    <string name="label_voicebank">ボイスバンク</string>
+    <string name="label_text">テキスト</string>
+    <string name="hint_text">読み上げるテキストを入力</string>
+    <string name="hint_voicebank">ボイスバンクを選択</string>
+
+    <string name="action_analyze">解析</string>
+    <string name="action_synthesize">合成して再生</string>
+    <string name="action_save">WAV として保存</string>
+
+    <string name="status_extract">同梱データを展開しています…</string>
+    <string name="status_extract_count">同梱データを展開しています… %1$d / %2$d</string>
+    <string name="status_engine">合成エンジンを起動しています…</string>
+    <string name="status_ready">エンジンの準備完了</string>
+    <string name="status_ready_voicebank">エンジンの準備完了 · ボイスバンク %1$d 件</string>
+    <string name="status_not_ready">エンジン未準備</string>
+    <string name="status_synthesizing">合成中…</string>
+
+    <string name="err_text_required">テキストを入力してください。</string>
+    <string name="err_engine">エンジン呼び出しに失敗しました：%1$s</string>
+    <string name="err_save">保存に失敗しました：%1$s</string>
+    <string name="msg_saved">保存しました：%1$s</string>
+
+    <string name="result_title">結果</string>
+    <string name="result_reading">読み</string>
+    <string name="result_duration">長さ</string>
+    <string name="result_info">詳細</string>
+    <string name="empty_value">—</string>
+
+    <string name="import_title">ボイスバンクの取り込み</string>
+    <string name="import_message">ボイスバンクの取り込み元を選択してください。</string>
+    <string name="import_zip">ZIP / UAR アーカイブ</string>
+    <string name="import_folder">フォルダー</string>
+    <string name="import_zip_pick">アーカイブを選択</string>
+    <string name="import_folder_pick">ボイスバンクのフォルダーを選択</string>
+    <string name="importing">インストール中…</string>
+    <string name="import_installing_name">%1$s をインストール中</string>
+    <string name="import_done">インストールしました：%1$s</string>
+    <string name="import_failed">インストールに失敗しました：%1$s</string>
+    <string name="import_exists">「%1$s」は既に存在するため「%2$s」としてインストールします</string>
+    <string name="notice_import_hint">ヒント：UTAU のボイスバンクは .zip か .uar が一般的です。Shift-JIS のファイル名も自動処理します。</string>
+
+    <string name="settings_title">合成設定</string>
+    <string name="section_timing">時間</string>
+    <string name="section_prosody">イントネーション</string>
+    <string name="section_waveform">波形</string>
+    <string name="settings_mora">モーラ長</string>
+    <string name="settings_mora_desc">1 モーラあたりの長さ</string>
+    <string name="settings_pause">ポーズ長</string>
+    <string name="settings_pause_desc">句の境界に入れる無音の長さ</string>
+    <string name="settings_lead">先頭の無音</string>
+    <string name="settings_lead_desc">最初のモーラの前に入れる無音</string>
+    <string name="settings_intonation">イントネーション強度</string>
+    <string name="settings_intonation_desc">F0 の変動幅に掛ける倍率</string>
+    <string name="settings_boundary">境界トーン</string>
+    <string name="settings_stretch">伸縮適応</string>
+    <string name="settings_pause_context">ポーズ文脈</string>
+    <string name="settings_timing_warp">時間ワープ</string>
+    <string name="settings_microprosody">ミクロ韻律</string>
+    <string name="settings_reset">既定値に戻す</string>
+    <string name="settings_engine_defaults">変更していない項目はエンジンの既定値のままです。</string>
+    <string name="settings_ms">%1$d ミリ秒</string>
+    <string name="settings_x">%1$s 倍</string>
+
+    <string name="detail_title">ボイスバンクの詳細</string>
+    <string name="detail_name">名前</string>
+    <string name="detail_kind">種類</string>
+    <string name="detail_language">言語</string>
+    <string name="detail_phonemizer">音素化</string>
+    <string name="detail_aliases">エイリアス数</string>
+    <string name="detail_path">パス</string>
+
+    <string name="voicebank_none">ボイスバンクが見つかりません</string>
+    <string name="voicebank_count">ボイスバンク %1$d 件</string>
+
+    <string name="lang_title">アプリの言語</string>
+    <string name="lang_auto">システムに従う</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_current">現在：%1$s</string>
+
+    <string name="close">閉じる</string>
+    <string name="cancel">キャンセル</string>
+    <string name="processing">処理中…</string>
+    <string name="about_message">UtauTTS %1$s\nGo エンジン + WORLD + Open JTalk\n利用可能なボイスバンク %2$d 件</string>
+    <string name="demo_text">こんにちは、今日はいい天気ですね。</string>
+    <string name="detail_oto">OTO ファイル</string>
+    <string name="detail_phonemes">音素数</string>
+</resources>

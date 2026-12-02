@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# 签名文件（自行生成，不入库）
+*.keystore
+*.jks
+
+# 旧版手工构建目录 / 大体积资源
+/data/
+/dist/
+/libs/
+
+# 大体积构建资源：按 README 自行生成
+app/src/main/assets/*.zip
+app/src/main/jniLibs/
+
+# 产物
+*.apk

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UtauTTS</string>
+
+    <string name="action_import">Import voicebank</string>
+    <string name="action_language">Language</string>
+    <string name="action_settings">Synthesis settings</string>
+    <string name="action_about">About</string>
+
+    <string name="label_voicebank">Voicebank</string>
+    <string name="label_text">Text</string>
+    <string name="hint_text">Text to synthesize</string>
+    <string name="hint_voicebank">Choose a voicebank</string>
+
+    <string name="action_analyze">Analyze</string>
+    <string name="action_synthesize">Synthesize &amp; play</string>
+    <string name="action_save">Save WAV</string>
+
+    <string name="status_extract">Unpacking bundled data…</string>
+    <string name="status_extract_count">Unpacking bundled data… %1$d / %2$d</string>
+    <string name="status_engine">Starting synthesis engine…</string>
+    <string name="status_ready">Engine ready</string>
+    <string name="status_ready_voicebank">Engine ready · %1$d voicebank(s)</string>
+    <string name="status_not_ready">Engine not ready</string>
+    <string name="status_synthesizing">Synthesizing…</string>
+
+    <string name="err_text_required">Enter some text first.</string>
+    <string name="err_engine">Engine call failed: %1$s</string>
+    <string name="err_save">Could not save the file: %1$s</string>
+    <string name="msg_saved">Saved: %1$s</string>
+
+    <string name="result_title">Result</string>
+    <string name="result_reading">Reading</string>
+    <string name="result_duration">Duration</string>
+    <string name="result_info">Details</string>
+    <string name="empty_value">—</string>
+
+    <string name="import_title">Import voicebank</string>
+    <string name="import_message">Choose where the voicebank comes from.</string>
+    <string name="import_zip">ZIP / UAR archive</string>
+    <string name="import_folder">Folder</string>
+    <string name="import_zip_pick">Select archive</string>
+    <string name="import_folder_pick">Select voicebank folder</string>
+    <string name="importing">Installing…</string>
+    <string name="import_installing_name">Installing %1$s</string>
+    <string name="import_done">Installed: %1$s</string>
+    <string name="import_failed">Install failed: %1$s</string>
+    <string name="import_exists">“%1$s” exists, installing as “%2$s”</string>
+    <string name="notice_import_hint">Tip: UTAU voicebanks usually ship as .zip or .uar. Shift-JIS filenames are handled automatically.</string>
+
+    <string name="settings_title">Synthesis settings</string>
+    <string name="section_timing">Timing</string>
+    <string name="section_prosody">Intonation</string>
+    <string name="section_waveform">Waveform</string>
+    <string name="settings_mora">Mora duration</string>
+    <string name="settings_mora_desc">Length of a single mora</string>
+    <string name="settings_pause">Pause duration</string>
+    <string name="settings_pause_desc">Silence inserted at phrase boundaries</string>
+    <string name="settings_lead">Leading pre-utterance</string>
+    <string name="settings_lead_desc">Silence before the first mora</string>
+    <string name="settings_intonation">Intonation strength</string>
+    <string name="settings_intonation_desc">Multiplier applied to the F0 range</string>
+    <string name="settings_boundary">Boundary tone</string>
+    <string name="settings_stretch">Stretch adaptation</string>
+    <string name="settings_pause_context">Pause context</string>
+    <string name="settings_timing_warp">Timing warp</string>
+    <string name="settings_microprosody">Micro-prosody</string>
+    <string name="settings_reset">Reset to defaults</string>
+    <string name="settings_engine_defaults">Unchanged values stay at the engine defaults.</string>
+    <string name="settings_ms">%1$d ms</string>
+    <string name="settings_x">%1$s×</string>
+
+    <string name="detail_title">Voicebank details</string>
+    <string name="detail_name">Name</string>
+    <string name="detail_kind">Kind</string>
+    <string name="detail_language">Language</string>
+    <string name="detail_phonemizer">Phonemizer</string>
+    <string name="detail_aliases">Alias entries</string>
+    <string name="detail_path">Path</string>
+
+    <string name="voicebank_none">No voicebank found</string>
+    <string name="voicebank_count">%1$d voicebank(s)</string>
+
+    <string name="lang_title">App language</string>
+    <string name="lang_auto">Follow system</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_current">Current: %1$s</string>
+
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="processing">Working…</string>
+    <string name="about_message">UtauTTS %1$s\nGo engine + WORLD + Open JTalk\n%2$d voicebank(s) available</string>
+    <string name="demo_text">Hello, the weather is nice today.</string>
+    <string name="detail_oto">OTO files</string>
+    <string name="detail_phonemes">Phonemes</string>
+</resources>

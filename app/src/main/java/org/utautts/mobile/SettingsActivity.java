@@ -1,0 +1,135 @@
+package org.utautts.mobile;
+
+import android.os.Bundle;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.slider.Slider;
+
+import java.util.Locale;
+
+/**
+ * 合成設定画面。エンジン settings テーブルの可視項目のうち、
+ * 波形合成（waveform-synthesis）に効く 9 個を操作できる。
+ * 値は SharedPreferences に保存し、合成時に settings マップとして送る。
+ */
+public class SettingsActivity extends AppCompatActivity {
+
+    private SynthSettings settings;
+
+    private Slider moraSlider;
+    private Slider pauseSlider;
+    private Slider leadSlider;
+    private Slider intonationSlider;
+    private MaterialSwitch boundarySwitch;
+    private MaterialSwitch stretchSwitch;
+    private MaterialSwitch pauseContextSwitch;
+    private MaterialSwitch timingWarpSwitch;
+    private MaterialSwitch microprosodySwitch;
+
+    private TextView moraValue;
+    private TextView pauseValue;
+    private TextView leadValue;
+    private TextView intonationValue;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_settings);
+
+        settings = SynthSettings.load(this);
+
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar.setNavigationOnClickListener(new android.view.View.OnClickListener() {
+            @Override
+            public void onClick(android.view.View view) {
+                finish();
+            }
+        });
+
+        moraSlider = findViewById(R.id.slider_mora);
+        pauseSlider = findViewById(R.id.slider_pause);
+        leadSlider = findViewById(R.id.slider_lead);
+        intonationSlider = findViewById(R.id.slider_intonation);
+        boundarySwitch = findViewById(R.id.switch_boundary);
+        stretchSwitch = findViewById(R.id.switch_stretch);
+        pauseContextSwitch = findViewById(R.id.switch_pause_context);
+        timingWarpSwitch = findViewById(R.id.switch_timing_warp);
+        microprosodySwitch = findViewById(R.id.switch_microprosody);
+        moraValue = findViewById(R.id.value_mora);
+        pauseValue = findViewById(R.id.value_pause);
+        leadValue = findViewById(R.id.value_lead);
+        intonationValue = findViewById(R.id.value_intonation);
+
+        applyValues();
+
+        Slider.OnChangeListener changeListener = new Slider.OnChangeListener() {
+            @Override
+            public void onValueChange(Slider slider, float value, boolean fromUser) {
+                readValues();
+                updateLabels();
+            }
+        };
+        moraSlider.addOnChangeListener(changeListener);
+        pauseSlider.addOnChangeListener(changeListener);
+        leadSlider.addOnChangeListener(changeListener);
+        intonationSlider.addOnChangeListener(changeListener);
+
+        findViewById(R.id.button_reset).setOnClickListener(new android.view.View.OnClickListener() {
+            @Override
+            public void onClick(android.view.View view) {
+                settings.reset();
+                applyValues();
+                settings.save(SettingsActivity.this);
+            }
+        });
+    }
+
+    private void applyValues() {
+        moraSlider.setValue(clamp(settings.mora, 20, 1000));
+        pauseSlider.setValue(clamp(settings.pause, 0, 3000));
+        leadSlider.setValue(clamp(settings.lead, 0, 300));
+        intonationSlider.setValue(clamp(settings.intonation, 0, 8));
+        boundarySwitch.setChecked(settings.boundary);
+        stretchSwitch.setChecked(settings.stretch);
+        pauseContextSwitch.setChecked(settings.pauseContext);
+        timingWarpSwitch.setChecked(settings.timingWarp);
+        microprosodySwitch.setChecked(settings.microprosody);
+        updateLabels();
+    }
+
+    private void readValues() {
+        settings.mora = (int) moraSlider.getValue();
+        settings.pause = (int) pauseSlider.getValue();
+        settings.lead = (int) leadSlider.getValue();
+        settings.intonation = intonationSlider.getValue();
+        settings.boundary = boundarySwitch.isChecked();
+        settings.stretch = stretchSwitch.isChecked();
+        settings.pauseContext = pauseContextSwitch.isChecked();
+        settings.timingWarp = timingWarpSwitch.isChecked();
+        settings.microprosody = microprosodySwitch.isChecked();
+    }
+
+    private void updateLabels() {
+        moraValue.setText(getString(R.string.settings_ms, settings.mora));
+        pauseValue.setText(getString(R.string.settings_ms, settings.pause));
+        leadValue.setText(getString(R.string.settings_ms, settings.lead));
+        intonationValue.setText(getString(R.string.settings_x,
+                String.format(Locale.getDefault(), "%.2f", settings.intonation)));
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        readValues();
+        settings.save(this);
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+}
