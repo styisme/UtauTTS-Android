@@ -95,4 +95,15 @@
     <string name="demo_text">こんにちは、今日はいい天気ですね。</string>
     <string name="detail_oto">OTO ファイル</string>
     <string name="detail_phonemes">音素数</string>
+    <string name="hint_language">合成言語</string>
+    <string name="hint_model">モデル</string>
+    <string name="synth_lang_auto">自動（かな・漢字・ラテン文字で判定）</string>
+    <string name="synth_lang_ja">日本語</string>
+    <string name="synth_lang_zhja">中国語 → 日本語かな</string>
+    <string name="synth_lang_en">英語</string>
+    <string name="synth_lang_zh">中国語（zh-cvvc）</string>
+    <string name="action_export_ustx">USTX を書き出す</string>
+    <string name="msg_exported">書き出しました：%1$s</string>
+    <string name="err_export">書き出しに失敗：%1$s</string>
+    <string name="model_default">同梱モデル</string>
 </resources>

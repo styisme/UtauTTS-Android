@@ -7,7 +7,7 @@
 > [UtauTTS](https://github.com/yh2237/UtauTTS) の Go 合成エンジンを Android ネイティブアプリへ移植。
 > Qt・Termux・外部ランタイム不要で、端末内だけでオフライン合成します。
 
-[![Version](https://img.shields.io/badge/version-1.1.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@
 
 ## 📦 バージョンと由来
 
-現在：**v1.1.0**（`versionCode 2`）。履歴は [CHANGELOG.md](CHANGELOG.md)。
+現在：**v1.2.0**（`versionCode 10200`）。履歴は [CHANGELOG.md](CHANGELOG.md)。
 
 - 上流：[yh2237/UtauTTS](https://github.com/yh2237/UtauTTS)（MIT）。
 - v1.0.0 は手作業ビルド（`aapt2 + javac + d8 + apksigner`）の最小移植。
@@ -47,6 +47,16 @@
 - **合成設定**：エンジンの可視 9 項目（モーラ長／ポーズ長／先頭無音／イントネーション／
   境界トーン／伸縮適応／ポーズ文脈／時間ワープ／ミクロ韻律）。
 - **流れ**：解析（読み＋モーラ数）→ 波形合成 → 再生 → WAV 書き出し。
+
+## 🆕 1.2.0 の主な変更
+
+- **中国語→日本語音素器**（`ja-zh`、`styisme/openutau-cn-to-ja` 由来）：漢字→ピンイン→仮名。
+  全拼マッピング 406 件・多音字 20 件、数字・日付・百分率は中国語読み、中国語句読点は日本語句読点へ。
+- **合成言語・モデルの選択**：自動／日本語／中国語→日本語／英語／中国語（`zh-cvvc`）。
+  自動判定は文字種で行う（仮名→日本語、漢字→ja-zh、ラテン文字→英語）。
+- **USTX エクスポート**（SAF、`utautts-project`、format_version 8）。
+- **CI**：GitHub Actions で APK を自動ビルド（ネイティブ 2 ABI・87 MiB の `data.zip`・Gradle release）。
+  `v*` タグで Release を自動作成。[docs/CI.md](docs/CI.md) 参照。
 
 ## 🏗️ 構成
 

@@ -18,8 +18,48 @@
 - 真机回归：首启解压、播放、导入、语言切换的实际交互
 - `x86_64` ABI（供模拟器与部分平板）
 - 可选下载 `reference-matching` 模型（约 1 GB，ONNX Runtime）
-- `exportUstx`（需要先定义移动端工程模型）
 - 导入进度改为「解压阶段」的确定性百分比（当前只有文件复制阶段有进度）
+
+---
+
+## [1.2.0] - 2026-12-02
+
+本次把「移植不够完整」的部分补齐：接入中文→日语音素器，加入合成语言与模型选择，
+支持导出 USTX，并把构建迁到 GitHub Actions 自动出包。
+
+### Added
+
+#### 🈶 中文→日语音素器（`ja-zh`）
+- 移植 [styisme/openutau-cn-to-ja](https://github.com/styisme/openutau-cn-to-ja) 的读音核心：
+  汉字 → 拼音（`go-pinyin`）→ 日语音节，`天` 读 `tya+n`（ちゃん）、`花` 读 `ふぁ`。
+- 移入 406 条全拼映射、20 条多音字表（由 C# 源码机械生成，避免手抄误差）。
+- 数字恒按中文读法展开（`2024` → `にせんにじゅうし`）、百分比、千位逗号、小数、
+  日期横线与时间冒号一并处理；中文标点转日文标点；英文单词按「字読み」逐个字母读。
+- 注册音素器 `ja-zh`，日语分析器在无显式 reading 时自动走该读音。
+
+#### 🎛 合成语言与模型选择
+- 主界面新增「合成语言」下拉：自动 / 日语 / 中文→日语 / 英语 / 中文（`zh-cvvc`）。
+  「自动」按字符判定：含假名→日语，含汉字→中文→日语，含拉丁字母→英语。
+- 新增「模型」下拉，选项由引擎 `models` 动态填充，不再硬取第一个模型。
+
+#### 💾 USTX 导出
+- 菜单新增「导出 USTX」，走 SAF 选择保存位置，写出 `utautts-project`（format_version 8），
+  含 text、voicebank_id、tone、language、phonemizer、model_id、mora/pause/intonation 等字段。
+
+#### 🤖 GitHub Actions 自动编译
+- `.github/workflows/android.yml`：检出上游固定 commit → 打 `engine/utautts-android.patch`
+  → 交叉编译双 ABI 的 Go/WORLD/Open JTalk → 打包 `data.zip` → `assembleRelease`
+  → 校验签名与对齐 → 上传 artifact；打 `v*` tag 时自动建 Release。
+- `scripts/build-native-android.sh`、`scripts/build-assets.py` 可在本地与 CI 复用。
+- 仓库内保留 `engine/release.keystore`，保证 CI 产物与历史版本同签名、可覆盖安装。
+
+### Changed
+- `versionCode` 10200，`versionName` 1.2.0。
+- 引擎补丁 `engine/utautts-android.patch` 增加 `internal/zhja`、`ja-zh` 音素器与分析器接入。
+
+### Known limitations
+- 英文单词在中日混排中按字母读，尚未做英语音译。
+- `zh-cvvc` 与 `es/pt` 依赖 reference-matching 模型，包内未附带。
 
 ---
 

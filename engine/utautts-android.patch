@@ -1,0 +1,1617 @@
+diff --git a/.gitignore b/.gitignore
+index a541394..3ba8d7d 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -33,3 +33,11 @@ AGENTS.md
+ !/models/reference/notices.json
+ /models/xls-r/
+ /models/wavlm/
++
++# Android port: 生成物（APK・交叉编译产物）
++/android/libs/
++/android/assets/
++/android/data/
++/android/build/
++/android/dist/
++/android/*.keystore
+diff --git a/cmd/utautts-android/main.go b/cmd/utautts-android/main.go
+new file mode 100644
+index 0000000..38207db
+--- /dev/null
++++ b/cmd/utautts-android/main.go
+@@ -0,0 +1,114 @@
++//go:build android
++
++// Package main は Android の Java 層から呼ぶ JNI 入口。
++// c-shared で libutautts.so を作り、System.loadLibrary("utautts") で読み込む。
++package main
++
++/*
++#include <jni.h>
++#include <stdlib.h>
++#include <string.h>
++
++// Java の String を NUL 終端した UTF-8 のコピーに変換する。失敗時は NULL。
++static char* utt_jstring_copy(JNIEnv* env, jstring value) {
++  if (value == NULL) return NULL;
++  const char* chars = (*env)->GetStringUTFChars(env, value, NULL);
++  if (chars == NULL) return NULL;
++  size_t length = strlen(chars);
++  char* copy = (char*)malloc(length + 1);
++  if (copy != NULL) memcpy(copy, chars, length + 1);
++  (*env)->ReleaseStringUTFChars(env, value, chars);
++  return copy;
++}
++
++// 結果 JSON を byte[] で返す。Java 側で UTF-8 として復号する。
++static jbyteArray utt_jbyte_array(JNIEnv* env, const char* data, size_t length) {
++  jbyteArray array = (*env)->NewByteArray(env, (jsize)length);
++  if (array == NULL) return NULL;
++  (*env)->SetByteArrayRegion(env, array, 0, (jsize)length, (const jbyte*)data);
++  return array;
++}
++*/
++import "C"
++
++import (
++	"encoding/json"
++	"runtime/cgo"
++	"unsafe"
++
++	"github.com/yh2237/UtauTTS/internal/native"
++)
++
++type response struct {
++	OK     bool            `json:"ok"`
++	Result json.RawMessage `json:"result,omitempty"`
++	Error  string          `json:"error,omitempty"`
++}
++
++//export Java_org_utautts_mobile_Engine_nativeCreate
++func Java_org_utautts_mobile_Engine_nativeCreate(env *C.JNIEnv, clazz C.jclass, config C.jstring) C.jlong {
++	defer func() { _ = recover() }()
++	cConfig := C.utt_jstring_copy(env, config)
++	if cConfig == nil {
++		return 0
++	}
++	defer C.free(unsafe.Pointer(cConfig))
++	engine, err := native.NewJSON([]byte(C.GoString(cConfig)))
++	if err != nil {
++		return 0
++	}
++	return C.jlong(cgo.NewHandle(engine))
++}
++
++//export Java_org_utautts_mobile_Engine_nativeCall
++func Java_org_utautts_mobile_Engine_nativeCall(env *C.JNIEnv, clazz C.jclass, handle C.jlong, method C.jstring, request C.jstring) C.jbyteArray {
++	answer := response{}
++	defer func() {
++		if recovered := recover(); recovered != nil {
++			answer = response{Error: "invalid native engine handle"}
++		}
++	}()
++	engine, ok := cgo.Handle(uintptr(handle)).Value().(*native.Engine)
++	if !ok {
++		answer.Error = "invalid native engine"
++	} else {
++		cMethod := C.utt_jstring_copy(env, method)
++		cRequest := C.utt_jstring_copy(env, request)
++		name := ""
++		payload := ""
++		if cMethod != nil {
++			name = C.GoString(cMethod)
++			C.free(unsafe.Pointer(cMethod))
++		}
++		if cRequest != nil {
++			payload = C.GoString(cRequest)
++			C.free(unsafe.Pointer(cRequest))
++		}
++		result, err := engine.Call(name, []byte(payload))
++		if err != nil {
++			answer.Error = err.Error()
++		} else {
++			answer.OK = true
++			answer.Result = result
++		}
++	}
++	data, err := json.Marshal(answer)
++	if err != nil {
++		data = []byte(`{"ok":false,"error":"encode response"}`)
++	}
++	cData := C.CBytes(data)
++	if cData == nil {
++		var empty C.jbyteArray
++		return empty
++	}
++	defer C.free(cData)
++	return C.utt_jbyte_array(env, (*C.char)(cData), C.size_t(len(data)))
++}
++
++//export Java_org_utautts_mobile_Engine_nativeDestroy
++func Java_org_utautts_mobile_Engine_nativeDestroy(env *C.JNIEnv, clazz C.jclass, handle C.jlong) {
++	defer func() { _ = recover() }()
++	cgo.Handle(uintptr(handle)).Delete()
++}
++
++func main() {}
+diff --git a/internal/g2p/ja/analyzer.go b/internal/g2p/ja/analyzer.go
+index de20185..7a539e7 100644
+--- a/internal/g2p/ja/analyzer.go
++++ b/internal/g2p/ja/analyzer.go
+@@ -7,6 +7,7 @@ import (
+ 
+ 	"github.com/yh2237/UtauTTS/internal/g2p"
+ 	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/zhja"
+ )
+ 
+ type analyzer struct{}
+@@ -17,7 +18,9 @@ func init() {
+ 
+ func (analyzer) Language() string          { return linguistics.LanguageJapanese }
+ func (analyzer) DefaultPhonemizer() string { return linguistics.PhonemizerJapanese }
+-func (analyzer) Phonemizers() []string     { return []string{linguistics.PhonemizerJapanese} }
++func (analyzer) Phonemizers() []string {
++	return []string{linguistics.PhonemizerJapanese, linguistics.PhonemizerJapaneseZh}
++}
+ func (analyzer) Normalize(text string) string {
+ 	return text
+ }
+@@ -27,10 +30,14 @@ func (analyzer) Analyze(ctx context.Context, input g2p.Input) (linguistics.Utter
+ 	if phonemizer == "" {
+ 		phonemizer = linguistics.PhonemizerJapanese
+ 	}
+-	if phonemizer != linguistics.PhonemizerJapanese {
++	if phonemizer != linguistics.PhonemizerJapanese && phonemizer != linguistics.PhonemizerJapaneseZh {
+ 		return linguistics.Utterance{}, fmt.Errorf("unsupported phonemizer %q for language %q", phonemizer, linguistics.LanguageJapanese)
+ 	}
+ 	reading := input.Reading
++	if phonemizer == linguistics.PhonemizerJapaneseZh && strings.TrimSpace(reading) == "" {
++		// 漢字は拼音経由でかなへ、既存のかな・英字はそのまま残す。
++		reading = zhja.ToKana(input.Text)
++	}
+ 	if strings.TrimSpace(reading) == "" {
+ 		var err error
+ 		reading, err = ToKanaWithDictionary(input.Text, input.Dictionary)
+diff --git a/internal/g2p/ja/zh_test.go b/internal/g2p/ja/zh_test.go
+new file mode 100644
+index 0000000..4ff21ae
+--- /dev/null
++++ b/internal/g2p/ja/zh_test.go
+@@ -0,0 +1,28 @@
++package ja
++
++import (
++	"context"
++	"testing"
++
++	"github.com/yh2237/UtauTTS/internal/g2p"
++)
++
++// ja-zh は中国語の漢字をかな読みへ直し、日本語と同じモーラ列にする。
++func TestAnalyzeChineseWithJapanesePhonemizer(t *testing.T) {
++	utterance, err := g2p.Analyze(context.Background(), "ja", g2p.Input{
++		Text:       "你好、こんにちは",
++		Phonemizer: "ja-zh",
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if utterance.Language != "ja" || utterance.Phonemizer != "ja-zh" {
++		t.Fatalf("unexpected plan: %s/%s", utterance.Language, utterance.Phonemizer)
++	}
++	if utterance.Reading != "にはお、こんにちは" {
++		t.Fatalf("unexpected reading: %q", utterance.Reading)
++	}
++	if len(utterance.Morae) == 0 {
++		t.Fatal("no morae")
++	}
++}
+diff --git a/internal/linguistics/language.go b/internal/linguistics/language.go
+index c7cc3d5..7d787fa 100644
+--- a/internal/linguistics/language.go
++++ b/internal/linguistics/language.go
+@@ -9,7 +9,9 @@ const (
+ 	LanguageSpanish    = "es"
+ 	LanguagePortuguese = "pt"
+ 
+-	PhonemizerJapanese     = "ja-kana"
++	PhonemizerJapanese = "ja-kana"
++	// PhonemizerJapaneseZh は中国語（漢字）を日本語かな読みへ変換して歌わせる。
++	PhonemizerJapaneseZh   = "ja-zh"
+ 	PhonemizerEnglish      = "en-arpasing"
+ 	PhonemizerEnglishDelta = "en-delta"
+ 	PhonemizerEnglishVCCV  = "en-vccv"
+diff --git a/internal/native/engine.go b/internal/native/engine.go
+index c060276..b480536 100644
+--- a/internal/native/engine.go
++++ b/internal/native/engine.go
+@@ -19,6 +19,7 @@ import (
+ 	"github.com/yh2237/UtauTTS/internal/settings"
+ 	"github.com/yh2237/UtauTTS/internal/synth"
+ 	"github.com/yh2237/UtauTTS/internal/voicebank"
++	"github.com/yh2237/UtauTTS/internal/worldrender"
+ )
+ 
+ type Config struct {
+@@ -26,6 +27,11 @@ type Config struct {
+ 	OpenJTalkPath       string   `json:"openjtalk_path"`
+ 	OpenJTalkDictionary string   `json:"openjtalk_dictionary"`
+ 	ModelDirectories    []string `json:"model_directories,omitempty"`
++	// WorldEnginePath は WORLD ライブラリの明示パス。空なら実行ファイル基準で探索する。
++	WorldEnginePath string `json:"world_engine_path,omitempty"`
++	// TempDir と CacheDir は、TMPDIR やキャッシュの既定値が使えない環境向けの上書き。
++	TempDir  string `json:"temp_dir,omitempty"`
++	CacheDir string `json:"cache_dir,omitempty"`
+ }
+ 
+ type Engine struct {
+@@ -43,6 +49,10 @@ type Engine struct {
+ }
+ 
+ func New(config Config) (*Engine, error) {
++	if config.WorldEnginePath != "" {
++		worldrender.SetEnginePath(config.WorldEnginePath)
++	}
++	prepareMobilePaths(config)
+ 	config.VoiceDir = voicebank.ResolveDirectory(config.VoiceDir)
+ 	engine := &Engine{config: config, voicebanks: voicebank.NewLibrary(config.VoiceDir)}
+ 	engine.ctx, engine.cancel = context.WithCancel(context.Background())
+diff --git a/internal/native/paths_mobile.go b/internal/native/paths_mobile.go
+new file mode 100644
+index 0000000..1156fd8
+--- /dev/null
++++ b/internal/native/paths_mobile.go
+@@ -0,0 +1,20 @@
++package native
++
++import "os"
++
++// prepareMobilePaths は TMPDIR や HOME の既定値が使えない環境（Android など）で、
++// 書き込み可能なディレクトリを一時ファイルとキャッシュの置き場所として設定する。
++// 未指定なら何もしないので、デスクトップの挙動は変わらない。
++func prepareMobilePaths(config Config) {
++	if config.TempDir != "" {
++		_ = os.MkdirAll(config.TempDir, 0o700)
++		os.Setenv("TMPDIR", config.TempDir)
++		os.Setenv("TMP", config.TempDir)
++		os.Setenv("TEMP", config.TempDir)
++	}
++	if config.CacheDir != "" {
++		_ = os.MkdirAll(config.CacheDir, 0o700)
++		os.Setenv("XDG_CACHE_HOME", config.CacheDir)
++		os.Setenv("HOME", config.CacheDir)
++	}
++}
+diff --git a/internal/openjtalk/engine_cgo.go b/internal/openjtalk/engine_dlopen.go
+similarity index 97%
+rename from internal/openjtalk/engine_cgo.go
+rename to internal/openjtalk/engine_dlopen.go
+index ca0edb2..07a8726 100644
+--- a/internal/openjtalk/engine_cgo.go
++++ b/internal/openjtalk/engine_dlopen.go
+@@ -1,9 +1,10 @@
+-//go:build (linux || darwin) && cgo
++//go:build (linux || darwin || android) && cgo
+ 
+ package openjtalk
+ 
+ /*
+ #cgo linux LDFLAGS: -ldl
++#cgo android LDFLAGS: -ldl
+ #include <dlfcn.h>
+ #include <stdlib.h>
+ 
+diff --git a/internal/openjtalk/engine_unsupported.go b/internal/openjtalk/engine_unsupported.go
+index db5b521..d11c3ed 100644
+--- a/internal/openjtalk/engine_unsupported.go
++++ b/internal/openjtalk/engine_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !js && !windows && !((linux || darwin) && cgo)
++//go:build !js && !windows && !((linux || darwin || android) && cgo)
+ 
+ package openjtalk
+ 
+diff --git a/internal/phonemizer/zhjapanese.go b/internal/phonemizer/zhjapanese.go
+new file mode 100644
+index 0000000..81ea517
+--- /dev/null
++++ b/internal/phonemizer/zhjapanese.go
+@@ -0,0 +1,21 @@
++package phonemizer
++
++import (
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/voicebank"
++)
++
++// zhJapanesePhonemizer は中国語の漢字をかな読みへ変換した発話を
++// 日本語音源のエイリアスで歌わせる。追加ヒントは日本語と同じで不要。
++type zhJapanesePhonemizer struct{}
++
++func init() {
++	Register(zhJapanesePhonemizer{})
++}
++
++func (zhJapanesePhonemizer) ID() string       { return linguistics.PhonemizerJapaneseZh }
++func (zhJapanesePhonemizer) Language() string { return linguistics.LanguageJapanese }
++
++func (zhJapanesePhonemizer) Aliases(_ linguistics.Utterance, _ voicebank.PresampConfig) ([]voicebank.AliasHints, error) {
++	return nil, nil
++}
+diff --git a/internal/worldrender/resolve.go b/internal/worldrender/resolve.go
+index 2f950b5..9b63eef 100644
+--- a/internal/worldrender/resolve.go
++++ b/internal/worldrender/resolve.go
+@@ -2,9 +2,34 @@
+ 
+ package worldrender
+ 
+-import "github.com/yh2237/UtauTTS/internal/runtimepath"
++import (
++	"sync"
++
++	"github.com/yh2237/UtauTTS/internal/runtimepath"
++)
++
++// enginePath は、モバイルなど実行ファイル基準の探索が使えない環境で
++// WORLD ライブラリの絶対パスを明示するための上書き値。
++var enginePath struct {
++	sync.RWMutex
++	value string
++}
++
++// SetEnginePath は WORLD ライブラリの明示パスを設定する。空文字で既定探索に戻す。
++// Android など runtime/ を実行ファイル隣に置けない環境から呼ぶ。
++func SetEnginePath(path string) {
++	enginePath.Lock()
++	enginePath.value = path
++	enginePath.Unlock()
++}
+ 
+ // ResolveEnginePathは、WORLDのライブラリをruntimeから探す。
+ func ResolveEnginePath() (string, error) {
++	enginePath.RLock()
++	configured := enginePath.value
++	enginePath.RUnlock()
++	if configured != "" {
++		return configured, nil
++	}
+ 	return runtimepath.Find("", runtimepath.LibraryName("utautts-world-engine"), false)
+ }
+diff --git a/internal/worldrender/world_engine_linux.go b/internal/worldrender/world_engine_dlopen.go
+similarity index 99%
+rename from internal/worldrender/world_engine_linux.go
+rename to internal/worldrender/world_engine_dlopen.go
+index e2da48d..e5818cb 100644
+--- a/internal/worldrender/world_engine_linux.go
++++ b/internal/worldrender/world_engine_dlopen.go
+@@ -1,4 +1,4 @@
+-//go:build linux && cgo
++//go:build (linux || android) && cgo
+ 
+ package worldrender
+ 
+diff --git a/internal/worldrender/world_engine_unsupported.go b/internal/worldrender/world_engine_unsupported.go
+index 130e647..c5a04cc 100644
+--- a/internal/worldrender/world_engine_unsupported.go
++++ b/internal/worldrender/world_engine_unsupported.go
+@@ -1,4 +1,4 @@
+-//go:build !js && !windows && ((!linux && !darwin) || !cgo)
++//go:build !js && !windows && ((!linux && !darwin && !android) || !cgo)
+ 
+ package worldrender
+ 
+diff --git a/internal/zhja/tables.go b/internal/zhja/tables.go
+new file mode 100644
+index 0000000..81f3b87
+--- /dev/null
++++ b/internal/zhja/tables.go
+@@ -0,0 +1,604 @@
++// Code generated from openutau-cn-to-ja Zh2JaCore.cs; DO NOT EDIT.
++
++package zhja
++
++// romajiToKana はローマ字表記をかなへ変換する。
++var romajiToKana = map[string]string{
++	"a":   "あ",
++	"i":   "い",
++	"u":   "う",
++	"e":   "え",
++	"o":   "お",
++	"n":   "ん",
++	"N":   "ん",
++	"ba":  "ば",
++	"bi":  "び",
++	"bu":  "ぶ",
++	"be":  "べ",
++	"bo":  "ぼ",
++	"bya": "びゃ",
++	"byu": "びゅ",
++	"byo": "びょ",
++	"pa":  "ぱ",
++	"pi":  "ぴ",
++	"pu":  "ぷ",
++	"pe":  "ぺ",
++	"po":  "ぽ",
++	"pya": "ぴゃ",
++	"pyu": "ぴゅ",
++	"pyo": "ぴょ",
++	"ma":  "ま",
++	"mi":  "み",
++	"mu":  "む",
++	"me":  "め",
++	"mo":  "も",
++	"mya": "みゃ",
++	"myu": "みゅ",
++	"myo": "みょ",
++	"fa":  "ふぁ",
++	"fi":  "ふぃ",
++	"fu":  "ふ",
++	"fe":  "ふぇ",
++	"fo":  "ふぉ",
++	"ha":  "は",
++	"hi":  "ひ",
++	"hu":  "ふ",
++	"he":  "へ",
++	"ho":  "ほ",
++	"hya": "ひゃ",
++	"hyu": "ひゅ",
++	"hyo": "ひょ",
++	"da":  "だ",
++	"di":  "でぃ",
++	"du":  "どぅ",
++	"de":  "で",
++	"do":  "ど",
++	"dya": "じゃ",
++	"dyu": "じゅ",
++	"dyo": "じょ",
++	"ta":  "た",
++	"ti":  "てぃ",
++	"tu":  "とぅ",
++	"te":  "て",
++	"to":  "と",
++	"tya": "ちゃ",
++	"tyu": "ちゅ",
++	"tyo": "ちょ",
++	"na":  "な",
++	"ni":  "に",
++	"nu":  "ぬ",
++	"ne":  "ね",
++	"no":  "の",
++	"nya": "にゃ",
++	"nyu": "にゅ",
++	"nyo": "にょ",
++	"ra":  "ら",
++	"ri":  "り",
++	"ru":  "る",
++	"re":  "れ",
++	"ro":  "ろ",
++	"rya": "りゃ",
++	"ryu": "りゅ",
++	"ryo": "りょ",
++	"ga":  "が",
++	"gi":  "ぎ",
++	"gu":  "ぐ",
++	"ge":  "げ",
++	"go":  "ご",
++	"gya": "ぎゃ",
++	"gyu": "ぎゅ",
++	"gyo": "ぎょ",
++	"ka":  "か",
++	"ki":  "き",
++	"ku":  "く",
++	"ke":  "け",
++	"ko":  "こ",
++	"kya": "きゃ",
++	"kyu": "きゅ",
++	"kyo": "きょ",
++	"za":  "ざ",
++	"zi":  "じ",
++	"zu":  "ず",
++	"ze":  "ぜ",
++	"zo":  "ぞ",
++	"ja":  "じゃ",
++	"ji":  "じ",
++	"ju":  "じゅ",
++	"je":  "じぇ",
++	"jo":  "じょ",
++	"sa":  "さ",
++	"si":  "す",
++	"su":  "す",
++	"se":  "せ",
++	"so":  "そ",
++	"sha": "しゃ",
++	"shi": "し",
++	"shu": "しゅ",
++	"she": "しぇ",
++	"sho": "しょ",
++	"tsa": "つぁ",
++	"tsi": "つぃ",
++	"tsu": "つ",
++	"tse": "つぇ",
++	"tso": "つぉ",
++	"cha": "ちゃ",
++	"chi": "ち",
++	"chu": "ちゅ",
++	"che": "ちぇ",
++	"cho": "ちょ",
++	"ya":  "や",
++	"yu":  "ゆ",
++	"ye":  "いぇ",
++	"yo":  "よ",
++	"wa":  "わ",
++	"wi":  "うぃ",
++	"wu":  "う",
++	"we":  "うぇ",
++	"wo":  "うぉ",
++	"va":  "ヴぁ",
++	"vi":  "ヴぃ",
++	"vu":  "ヴ",
++	"ve":  "ヴぇ",
++	"vo":  "ヴぉ",
++}
++
++// initialMap は拼音の声母を日本語の子音へ寄せる。
++var initialMap = map[string]string{
++	"b":  "b",
++	"p":  "p",
++	"m":  "m",
++	"f":  "h",
++	"d":  "d",
++	"t":  "t",
++	"n":  "n",
++	"l":  "r",
++	"g":  "g",
++	"k":  "k",
++	"h":  "h",
++	"j":  "j",
++	"q":  "ch",
++	"x":  "sh",
++	"zh": "j",
++	"ch": "ch",
++	"sh": "sh",
++	"r":  "r",
++	"z":  "z",
++	"c":  "ts",
++	"s":  "s",
++	"y":  "y",
++	"w":  "w",
++}
++
++// fullPinyinMap は拼音まるごとをかなの並びへ変換する。
++var fullPinyinMap = map[string][]string{
++	"a":      {"a"},
++	"ai":     {"a", "i"},
++	"an":     {"a", "n"},
++	"ang":    {"a", "n"},
++	"ao":     {"a", "o"},
++	"o":      {"o"},
++	"ou":     {"o", "o"},
++	"e":      {"e"},
++	"en":     {"e", "n"},
++	"eng":    {"e", "n"},
++	"er":     {"a"},
++	"i":      {"i"},
++	"u":      {"u"},
++	"v":      {"yu"},
++	"ba":     {"ba"},
++	"bo":     {"bo"},
++	"bai":    {"ba", "i"},
++	"bei":    {"be", "i"},
++	"bao":    {"ba", "o"},
++	"ban":    {"ba", "n"},
++	"ben":    {"be", "n"},
++	"bang":   {"ba", "n"},
++	"beng":   {"be", "n"},
++	"bi":     {"bi"},
++	"bie":    {"bi", "e"},
++	"biao":   {"bya", "o"},
++	"bian":   {"bya", "n"},
++	"bin":    {"bi", "n"},
++	"bing":   {"bi", "n"},
++	"bu":     {"bu"},
++	"pa":     {"pa"},
++	"po":     {"po"},
++	"pai":    {"pa", "i"},
++	"pei":    {"pe", "i"},
++	"pao":    {"pa", "o"},
++	"pou":    {"po", "o"},
++	"pan":    {"pa", "n"},
++	"pen":    {"pe", "n"},
++	"pang":   {"pa", "n"},
++	"peng":   {"pe", "n"},
++	"pi":     {"pi"},
++	"pie":    {"pi", "e"},
++	"piao":   {"pya", "o"},
++	"pian":   {"pya", "n"},
++	"pin":    {"pi", "n"},
++	"ping":   {"pi", "n"},
++	"pu":     {"pu"},
++	"ma":     {"ma"},
++	"mo":     {"mo"},
++	"me":     {"me"},
++	"mai":    {"ma", "i"},
++	"mei":    {"me", "i"},
++	"mao":    {"ma", "o"},
++	"mou":    {"mo", "o"},
++	"man":    {"ma", "n"},
++	"men":    {"me", "n"},
++	"mang":   {"ma", "n"},
++	"meng":   {"me", "n"},
++	"mi":     {"mi"},
++	"mie":    {"mi", "e"},
++	"miao":   {"mya", "o"},
++	"miu":    {"myu"},
++	"mian":   {"mya", "n"},
++	"min":    {"mi", "n"},
++	"ming":   {"mi", "n"},
++	"mu":     {"mu"},
++	"fa":     {"fa"},
++	"fo":     {"fo"},
++	"fei":    {"fe", "i"},
++	"fou":    {"fo", "o"},
++	"fan":    {"fa", "n"},
++	"fen":    {"fe", "n"},
++	"fang":   {"fa", "n"},
++	"feng":   {"fe", "n"},
++	"fu":     {"fu"},
++	"da":     {"da"},
++	"de":     {"de"},
++	"dai":    {"da", "i"},
++	"dei":    {"de", "i"},
++	"dao":    {"da", "o"},
++	"dou":    {"do", "o"},
++	"dan":    {"da", "n"},
++	"den":    {"de", "n"},
++	"dang":   {"da", "n"},
++	"deng":   {"de", "n"},
++	"di":     {"di"},
++	"dia":    {"ja"},
++	"die":    {"di", "e"},
++	"diao":   {"dya", "o"},
++	"diu":    {"ju"},
++	"dian":   {"dya", "n"},
++	"ding":   {"di", "n"},
++	"dong":   {"do", "n"},
++	"du":     {"du"},
++	"duo":    {"du", "o"},
++	"dui":    {"du", "i"},
++	"duan":   {"du", "a", "n"},
++	"dun":    {"du", "n"},
++	"ta":     {"ta"},
++	"te":     {"te"},
++	"tai":    {"ta", "i"},
++	"tao":    {"ta", "o"},
++	"tou":    {"to", "o"},
++	"tan":    {"ta", "n"},
++	"tang":   {"ta", "n"},
++	"teng":   {"te", "n"},
++	"ti":     {"ti"},
++	"tie":    {"ti", "e"},
++	"tiao":   {"tya", "o"},
++	"tian":   {"tya", "n"},
++	"ting":   {"ti", "n"},
++	"tong":   {"to", "n"},
++	"tu":     {"tu"},
++	"tuo":    {"tu", "o"},
++	"tui":    {"tu", "i"},
++	"tuan":   {"tu", "a", "n"},
++	"tun":    {"tu", "n"},
++	"na":     {"na"},
++	"ne":     {"ne"},
++	"nai":    {"na", "i"},
++	"nei":    {"ne", "i"},
++	"nao":    {"na", "o"},
++	"nou":    {"no", "o"},
++	"nan":    {"na", "n"},
++	"nen":    {"ne", "n"},
++	"nang":   {"na", "n"},
++	"neng":   {"ne", "n"},
++	"ni":     {"ni"},
++	"nie":    {"ni", "e"},
++	"niao":   {"nya", "o"},
++	"niu":    {"nyu"},
++	"nian":   {"nya", "n"},
++	"nin":    {"ni", "n"},
++	"niang":  {"nya", "n"},
++	"ning":   {"ni", "n"},
++	"nong":   {"no", "n"},
++	"nu":     {"nu"},
++	"nuo":    {"nu", "o"},
++	"nuan":   {"nu", "a", "n"},
++	"nv":     {"nyu"},
++	"nve":    {"nyu", "e"},
++	"la":     {"ra"},
++	"le":     {"re"},
++	"lai":    {"ra", "i"},
++	"lei":    {"re", "i"},
++	"lao":    {"ra", "o"},
++	"lou":    {"ro", "o"},
++	"lan":    {"ra", "n"},
++	"lang":   {"ra", "n"},
++	"leng":   {"re", "n"},
++	"li":     {"ri"},
++	"lia":    {"rya"},
++	"lie":    {"ri", "e"},
++	"liao":   {"rya", "o"},
++	"liu":    {"ryu"},
++	"lian":   {"rya", "n"},
++	"lin":    {"ri", "n"},
++	"liang":  {"rya", "n"},
++	"ling":   {"ri", "n"},
++	"long":   {"ro", "n"},
++	"lu":     {"ru"},
++	"luo":    {"ru", "o"},
++	"luan":   {"ru", "a", "n"},
++	"lun":    {"ru", "n"},
++	"lv":     {"ryu"},
++	"lve":    {"ryu", "e"},
++	"ga":     {"ga"},
++	"ge":     {"ge"},
++	"gai":    {"ga", "i"},
++	"gei":    {"ge", "i"},
++	"gao":    {"ga", "o"},
++	"gou":    {"go", "o"},
++	"gan":    {"ga", "n"},
++	"gen":    {"ge", "n"},
++	"gang":   {"ga", "n"},
++	"geng":   {"ge", "n"},
++	"gong":   {"go", "n"},
++	"gu":     {"gu"},
++	"gua":    {"gu", "a"},
++	"guo":    {"gu", "o"},
++	"guai":   {"gu", "a", "i"},
++	"gui":    {"gu", "i"},
++	"guan":   {"gu", "a", "n"},
++	"guang":  {"gu", "a", "n"},
++	"gun":    {"gu", "n"},
++	"ka":     {"ka"},
++	"ke":     {"ke"},
++	"kai":    {"ka", "i"},
++	"kei":    {"ke", "i"},
++	"kao":    {"ka", "o"},
++	"kou":    {"ko", "o"},
++	"kan":    {"ka", "n"},
++	"ken":    {"ke", "n"},
++	"kang":   {"ka", "n"},
++	"keng":   {"ke", "n"},
++	"kong":   {"ko", "n"},
++	"ku":     {"ku"},
++	"kua":    {"ku", "a"},
++	"kuo":    {"ku", "o"},
++	"kuai":   {"ku", "a", "i"},
++	"kui":    {"ku", "i"},
++	"kuan":   {"ku", "a", "n"},
++	"kuang":  {"ku", "a", "n"},
++	"kun":    {"ku", "n"},
++	"ha":     {"ha"},
++	"he":     {"he"},
++	"hai":    {"ha", "i"},
++	"hei":    {"he", "i"},
++	"hao":    {"ha", "o"},
++	"hou":    {"ho", "o"},
++	"han":    {"ha", "n"},
++	"hen":    {"he", "n"},
++	"hang":   {"ha", "n"},
++	"heng":   {"he", "n"},
++	"hong":   {"ho", "n"},
++	"hu":     {"fu"},
++	"hua":    {"fa"},
++	"huo":    {"fu", "o"},
++	"huai":   {"fa", "i"},
++	"hui":    {"fu", "i"},
++	"huan":   {"fa", "n"},
++	"huang":  {"fa", "n"},
++	"hun":    {"fu", "n"},
++	"ji":     {"ji"},
++	"jia":    {"ja"},
++	"jie":    {"je"},
++	"jiao":   {"ja", "o"},
++	"jiu":    {"ju"},
++	"jian":   {"je", "n"},
++	"jin":    {"ji", "n"},
++	"jiang":  {"ja", "n"},
++	"jing":   {"ji", "n"},
++	"jiong":  {"jo", "n"},
++	"ju":     {"ju"},
++	"jue":    {"ju", "e"},
++	"juan":   {"ju", "e", "n"},
++	"jun":    {"ju", "n"},
++	"qi":     {"chi"},
++	"qia":    {"cha"},
++	"qie":    {"che"},
++	"qiao":   {"cha", "o"},
++	"qiu":    {"chu"},
++	"qian":   {"che", "n"},
++	"qin":    {"chi", "n"},
++	"qiang":  {"cha", "n"},
++	"qing":   {"chi", "n"},
++	"qiong":  {"cho", "n"},
++	"qu":     {"chu"},
++	"que":    {"chu", "e"},
++	"quan":   {"chu", "e", "n"},
++	"qun":    {"chu", "n"},
++	"xi":     {"shi"},
++	"xia":    {"sha"},
++	"xie":    {"she"},
++	"xiao":   {"sha", "o"},
++	"xiu":    {"shu"},
++	"xian":   {"she", "n"},
++	"xin":    {"shi", "n"},
++	"xiang":  {"sha", "n"},
++	"xing":   {"shi", "n"},
++	"xiong":  {"sho", "n"},
++	"xu":     {"shu"},
++	"xue":    {"shu", "e"},
++	"xuan":   {"shu", "e", "n"},
++	"xun":    {"shu", "n"},
++	"zha":    {"ja"},
++	"zhe":    {"je"},
++	"zhi":    {"ji"},
++	"zhai":   {"ja", "i"},
++	"zhao":   {"ja", "o"},
++	"zhou":   {"jo", "o"},
++	"zhan":   {"ja", "n"},
++	"zhen":   {"je", "n"},
++	"zhang":  {"ja", "n"},
++	"zheng":  {"je", "n"},
++	"zhong":  {"jo", "n"},
++	"zhu":    {"ju"},
++	"zhua":   {"ju", "a"},
++	"zhuo":   {"ju", "o"},
++	"zhuai":  {"ju", "a", "i"},
++	"zhui":   {"ju", "i"},
++	"zhuan":  {"ju", "a", "n"},
++	"zhuang": {"ju", "a", "n"},
++	"zhun":   {"ju", "n"},
++	"cha":    {"cha"},
++	"che":    {"che"},
++	"chi":    {"chi"},
++	"chai":   {"cha", "i"},
++	"chao":   {"cha", "o"},
++	"chou":   {"cho", "o"},
++	"chan":   {"cha", "n"},
++	"chen":   {"che", "n"},
++	"chang":  {"cha", "n"},
++	"cheng":  {"che", "n"},
++	"chong":  {"cho", "n"},
++	"chu":    {"chu"},
++	"chua":   {"chu", "a"},
++	"chuo":   {"chu", "o"},
++	"chuai":  {"chu", "a", "i"},
++	"chui":   {"chu", "i"},
++	"chuan":  {"chu", "a", "n"},
++	"chuang": {"chu", "a", "n"},
++	"chun":   {"chu", "n"},
++	"sha":    {"sha"},
++	"she":    {"she"},
++	"shi":    {"shi"},
++	"shai":   {"sha", "i"},
++	"shao":   {"sha", "o"},
++	"shou":   {"sho", "o"},
++	"shan":   {"sha", "n"},
++	"shen":   {"she", "n"},
++	"shang":  {"sha", "n"},
++	"sheng":  {"she", "n"},
++	"shu":    {"shu"},
++	"shua":   {"shu", "a"},
++	"shuo":   {"shu", "o"},
++	"shuai":  {"shu", "a", "i"},
++	"shui":   {"shu", "i"},
++	"shuan":  {"shu", "a", "n"},
++	"shuang": {"shu", "a", "n"},
++	"shun":   {"shu", "n"},
++	"re":     {"re"},
++	"ri":     {"ri"},
++	"rao":    {"ra", "o"},
++	"rou":    {"ro", "o"},
++	"ran":    {"ra", "n"},
++	"ren":    {"re", "n"},
++	"rang":   {"ra", "n"},
++	"reng":   {"re", "n"},
++	"rong":   {"ro", "n"},
++	"ru":     {"ru"},
++	"ruo":    {"ru", "o"},
++	"rui":    {"ru", "i"},
++	"ruan":   {"ru", "a", "n"},
++	"run":    {"ru", "n"},
++	"za":     {"za"},
++	"ze":     {"ze"},
++	"zi":     {"ji"},
++	"zai":    {"za", "i"},
++	"zao":    {"za", "o"},
++	"zou":    {"zo", "o"},
++	"zan":    {"za", "n"},
++	"zen":    {"ze", "n"},
++	"zang":   {"za", "n"},
++	"zeng":   {"ze", "n"},
++	"zong":   {"zo", "n"},
++	"zu":     {"zu"},
++	"zuo":    {"zu", "o"},
++	"zui":    {"zu", "i"},
++	"zuan":   {"zu", "a", "n"},
++	"zun":    {"zu", "n"},
++	"ca":     {"tsa"},
++	"ce":     {"tse"},
++	"ci":     {"tsu"},
++	"cai":    {"tsa", "i"},
++	"cao":    {"tsa", "o"},
++	"cou":    {"tso", "o"},
++	"can":    {"tsa", "n"},
++	"cen":    {"tse", "n"},
++	"cang":   {"tsa", "n"},
++	"ceng":   {"tse", "n"},
++	"cong":   {"tso", "n"},
++	"cu":     {"tsu"},
++	"cuo":    {"tsu", "o"},
++	"cui":    {"tsu", "i"},
++	"cuan":   {"tsu", "a", "n"},
++	"cun":    {"tsu", "n"},
++	"sa":     {"sa"},
++	"se":     {"se"},
++	"si":     {"su"},
++	"sai":    {"sa", "i"},
++	"sao":    {"sa", "o"},
++	"sou":    {"so", "o"},
++	"san":    {"sa", "n"},
++	"sen":    {"se", "n"},
++	"sang":   {"sa", "n"},
++	"seng":   {"se", "n"},
++	"song":   {"so", "n"},
++	"su":     {"su"},
++	"suo":    {"su", "o"},
++	"sui":    {"su", "i"},
++	"suan":   {"su", "a", "n"},
++	"sun":    {"su", "n"},
++	"yi":     {"i"},
++	"ya":     {"ya"},
++	"ye":     {"ye"},
++	"yao":    {"ya", "o"},
++	"you":    {"yo", "o"},
++	"yan":    {"ya", "n"},
++	"yin":    {"i", "n"},
++	"yang":   {"ya", "n"},
++	"ying":   {"i", "n"},
++	"yong":   {"yo", "n"},
++	"yu":     {"yu"},
++	"yue":    {"yu", "e"},
++	"yuan":   {"e", "n"},
++	"yun":    {"yu", "n"},
++	"wu":     {"u"},
++	"wa":     {"wa"},
++	"wo":     {"wo"},
++	"wai":    {"wa", "i"},
++	"wei":    {"we", "i"},
++	"wan":    {"wa", "n"},
++	"wen":    {"we", "n"},
++	"wang":   {"wa", "n"},
++	"weng":   {"we", "n"},
++}
++
++// polyphoneMap は多音字の文脈修正。
++var polyphoneMap = map[string]string{
++	"chang da":    "zhang da",
++	"chang jia":   "zhang jia",
++	"chang bei":   "zhang bei",
++	"chang zi":    "zhang zi",
++	"chang guan":  "zhang guan",
++	"sheng chang": "sheng zhang",
++	"le qu":       "yue qu",
++	"le dui":      "yue dui",
++	"le qi":       "yue qi",
++	"le pu":       "yue pu",
++	"le zhang":    "yue zhang",
++	"yin le":      "yin yue",
++	"le jie":      "liao jie",
++	"da fu":       "dai fu",
++	"zhong xin":   "chong xin",
++	"zhong fu":    "chong fu",
++	"zhong qing":  "chong qing",
++	"huan shi":    "hai shi",
++	"zhe ji":      "zhao ji",
++	"gan huo":     "gan huo",
++}
+diff --git a/internal/zhja/zhja.go b/internal/zhja/zhja.go
+new file mode 100644
+index 0000000..1b70ccd
+--- /dev/null
++++ b/internal/zhja/zhja.go
+@@ -0,0 +1,540 @@
++// Package zhja は中国語（漢字・拼音）を日本語のかな読みへ変換する。
++//
++// 移植元: styisme/openutau-cn-to-ja の Zh2JaCore.cs（v2.3.1）。
++// 歌唱用のモーラ配分・音程処理は持ち込まず、TTS の読み替えに必要な
++// 「漢字→拼音→かな」と数詞・記号の正規化だけを実装する。
++// 日本語のかな・英字・数字はそのまま残し、呼び出し側で日本語解析へ渡す。
++package zhja
++
++import (
++	"regexp"
++	"strconv"
++	"strings"
++	"unicode"
++
++	"github.com/mozillazg/go-pinyin"
++)
++
++var (
++	datePattern = regexp.MustCompile(`\d{4}[-/]\d{1,2}[-/]\d{1,2}`)
++	timePattern = regexp.MustCompile(`\d{1,2}:\d{2}(?::\d{2})?`)
++)
++
++var digitPinyin = [10]string{"ling", "yi", "er", "san", "si", "wu", "liu", "qi", "ba", "jiu"}
++
++// initialOrder は声母の最長一致順。zh/ch/sh を先に判定する。
++var initialOrder = []string{
++	"zh", "ch", "sh",
++	"b", "p", "m", "f", "d", "t", "n", "l",
++	"g", "k", "h", "j", "q", "x", "r", "z", "c", "s",
++	"y", "w",
++}
++
++var finals = map[string]bool{
++	"iang": true, "iong": true, "uang": true, "ueng": true,
++	"ang": true, "eng": true, "ing": true, "ong": true,
++	"ian": true, "iao": true, "uan": true, "uai": true, "van": true,
++	"ai": true, "ei": true, "ao": true, "ou": true, "an": true,
++	"en": true, "in": true, "un": true, "er": true,
++	"ia": true, "ie": true, "iu": true, "ua": true, "uo": true,
++	"ui": true, "ue": true, "ve": true, "vn": true,
++	"a": true, "o": true, "e": true, "i": true, "u": true, "v": true,
++}
++
++var vowelSequence = map[string][]string{
++	"a": {"a"}, "o": {"o"}, "e": {"e"}, "i": {"i"}, "u": {"u"}, "v": {"yu"},
++	"er": {"a"}, "ai": {"a", "i"}, "ei": {"e", "i"}, "ao": {"a", "o"}, "ou": {"o", "o"},
++	"an": {"a", "N"}, "en": {"e", "N"}, "in": {"i", "N"}, "un": {"u", "N"},
++	"ang": {"a", "N"}, "eng": {"e", "N"}, "ing": {"i", "N"}, "ong": {"o", "N"},
++	"ian": {"i", "e", "N"}, "iang": {"i", "a", "N"}, "iong": {"i", "o", "N"},
++	"uan": {"u", "a", "N"}, "uang": {"u", "a", "N"}, "ueng": {"u", "e", "N"},
++	"van": {"yu", "e", "N"}, "vn": {"yu", "N"},
++	"ia": {"i", "a"}, "ie": {"i", "e"}, "iu": {"i", "u"}, "iao": {"i", "a", "o"},
++	"ua": {"u", "a"}, "uo": {"u", "o"}, "ui": {"u", "i"}, "uai": {"u", "a", "i"},
++	"ue": {"yu", "e"}, "ve": {"yu", "e"},
++}
++
++// 英字1文字の日本語名。Kagome が読めない英単語の最終フォールバックに使う。
++var letterKana = map[rune]string{
++	'a': "エー", 'b': "ビー", 'c': "シー", 'd': "ディー", 'e': "イー",
++	'f': "エフ", 'g': "ジー", 'h': "エイチ", 'i': "アイ", 'j': "ジェー",
++	'k': "ケー", 'l': "エル", 'm': "エム", 'n': "エヌ", 'o': "オー",
++	'p': "ピー", 'q': "キュー", 'r': "アール", 's': "エス", 't': "ティー",
++	'u': "ユー", 'v': "ヴィー", 'w': "ダブリュー", 'x': "エックス",
++	'y': "ワイ", 'z': "ゼット",
++}
++
++// ToKana は中国語混じりの文をかな読みへ変換する。
++// 漢字は拼音経由でかなへ、既存のかな・英字・数字はそのまま残す。
++func ToKana(text string) string {
++	text = normalizeWidth(text)
++	// zh-ja モードでは数字も中国語の読み（年・月・日・小数・百分率）へ広げる。
++	text = expandNumbers(text)
++	text = latinReading(text)
++	return text
++}
++
++// HasHan は漢字を含むかを返す。
++func HasHan(text string) bool { return containsHan(text) }
++
++func containsHan(text string) bool {
++	for _, r := range text {
++		if unicode.Is(unicode.Han, r) {
++			return true
++		}
++	}
++	return false
++}
++
++// normalizeWidth は全角の英数字・記号を半角へ揃える。
++func normalizeWidth(text string) string {
++	var builder strings.Builder
++	builder.Grow(len(text))
++	for _, r := range text {
++		switch {
++		case r >= '０' && r <= '９':
++			builder.WriteRune('0' + (r - '０'))
++		case r >= 'Ａ' && r <= 'Ｚ':
++			builder.WriteRune('A' + (r - 'Ａ'))
++		case r >= 'ａ' && r <= 'ｚ':
++			builder.WriteRune('a' + (r - 'ａ'))
++		case r == '　':
++			builder.WriteRune(' ')
++		default:
++			builder.WriteRune(r)
++		}
++	}
++	return builder.String()
++}
++
++// latinReading は漢字を拼音→かなへ置き換える。かな・英字・記号は保持する。
++func latinReading(text string) string {
++	var builder strings.Builder
++	runes := []rune(text)
++	for i := 0; i < len(runes); {
++		r := runes[i]
++		switch {
++		case unicode.Is(unicode.Han, r):
++			start := i
++			for i < len(runes) && unicode.Is(unicode.Han, runes[i]) {
++				i++
++			}
++			builder.WriteString(convertHanziRun(runes[start:i]))
++		case isLatinLetter(r) || r == '\'':
++			start := i
++			for i < len(runes) && (isLatinLetter(runes[i]) || runes[i] == '\'') {
++				i++
++			}
++			builder.WriteString(convertWord(string(runes[start:i])))
++		case r == ' ' && i > 0 && i+1 < len(runes) && isLatinLetter(runes[i-1]) && isLatinLetter(runes[i+1]):
++			// 数字展開が入れた拼音の語間スペースは休止にしない。
++			i++
++		default:
++			builder.WriteString(normalizePunctuation(r))
++			i++
++		}
++	}
++	return builder.String()
++}
++
++// convertWord は英字の並びを拼音として解釈し、失敗したら英字名の読みにする。
++func convertWord(word string) string {
++	word = strings.Trim(word, "'")
++	if word == "" {
++		return ""
++	}
++	if _, _, ok := parsePinyin(word); ok {
++		return syllableToKana(word)
++	}
++	var builder strings.Builder
++	for _, r := range strings.ToLower(word) {
++		builder.WriteString(letterKana[r])
++	}
++	return builder.String()
++}
++
++// convertHanziRun は連続する漢字を拼音の列へ直し、多音字表を適用してからかなへ変換する。
++func convertHanziRun(runes []rune) string {
++	args := pinyin.NewArgs()
++	args.Style = pinyin.Tone3
++	syllables := make([]string, 0, len(runes))
++	for _, r := range runes {
++		values := pinyin.SinglePinyin(r, args)
++		if len(values) == 0 || values[0] == "" {
++			// 読みが引けない漢字は発話から外す。
++			continue
++		}
++		syllables = append(syllables, normalizePinyin(values[0]))
++	}
++	// 多音字は2音節の並びで置換する（例: "yin le" → "yin yue"）。
++	for index := 0; index+1 < len(syllables); index++ {
++		key := syllables[index] + " " + syllables[index+1]
++		replacement, exists := polyphoneMap[key]
++		if !exists {
++			continue
++		}
++		parts := strings.Fields(replacement)
++		if len(parts) == 2 {
++			syllables[index], syllables[index+1] = parts[0], parts[1]
++		}
++	}
++	var builder strings.Builder
++	for _, syllable := range syllables {
++		builder.WriteString(syllableToKana(syllable))
++	}
++	return builder.String()
++}
++
++func isLatinLetter(r rune) bool {
++	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
++}
++
++// normalizePinyin は声調数字を取り除き、ü を v に揃える。
++func normalizePinyin(value string) string {
++	value = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(value, "ü", "v"), "Ü", "v"))
++	var builder strings.Builder
++	for _, r := range value {
++		if r >= 'a' && r <= 'z' {
++			builder.WriteRune(r)
++		}
++	}
++	return builder.String()
++}
++
++// parsePinyin は拼音音節を声母と韻母へ分解する（y/w の省略形も展開する）。
++func parsePinyin(pinyinText string) (string, string, bool) {
++	value := normalizePinyin(pinyinText)
++	if value == "" {
++		return "", "", false
++	}
++	if value == "n" || value == "ng" {
++		return "", "N", true
++	}
++	switch value {
++	case "zh":
++		value = "zhi"
++	case "ch":
++		value = "chi"
++	case "sh":
++		value = "shi"
++	case "r":
++		value = "ri"
++	}
++	if strings.HasPrefix(value, "y") {
++		rest := value[1:]
++		switch rest {
++		case "i", "in", "ing":
++			return "", rest, true
++		}
++		if strings.HasPrefix(rest, "u") {
++			after := "v" + rest[1:]
++			if finals[after] {
++				return "", after, true
++			}
++			return "", "", false
++		}
++		if finals[rest] {
++			return "y", rest, true
++		}
++		return "", "", false
++	}
++	if strings.HasPrefix(value, "w") {
++		rest := value[1:]
++		if rest == "u" {
++			return "", "u", true
++		}
++		if finals[rest] {
++			return "w", rest, true
++		}
++		return "", "", false
++	}
++	if finals[value] {
++		return "", value, true
++	}
++	for _, initial := range initialOrder {
++		if strings.HasPrefix(value, initial) {
++			remaining := value[len(initial):]
++			if finals[remaining] {
++				return initial, remaining, true
++			}
++		}
++	}
++	return "", "", false
++}
++
++// syllableToKana は拼音1音節をかなの並びへ変換する。
++func syllableToKana(pinyinText string) string {
++	initial, final, ok := parsePinyin(pinyinText)
++	if !ok {
++		return ""
++	}
++	full := initial + final
++	if mapped, exists := fullPinyinMap[full]; exists {
++		var builder strings.Builder
++		for _, romaji := range mapped {
++			builder.WriteString(toKana(romaji))
++		}
++		return builder.String()
++	}
++	sequence, exists := vowelSequence[final]
++	if !exists {
++		return ""
++	}
++	var builder strings.Builder
++	consonant := ""
++	if initial != "" {
++		consonant = initialMap[initial]
++		if consonant == "" {
++			consonant = initial
++		}
++	}
++	if consonant != "" {
++		first := sequence[0]
++		sequence = sequence[1:]
++		if first == "N" {
++			builder.WriteString(toKana(consonant + "u"))
++			builder.WriteString("ん")
++		} else {
++			builder.WriteString(toKana(consonant + first))
++		}
++	}
++	for _, vowel := range sequence {
++		if vowel == "N" {
++			builder.WriteString("ん")
++			continue
++		}
++		builder.WriteString(toKana(vowel))
++	}
++	return builder.String()
++}
++
++func toKana(romaji string) string {
++	if kana, exists := romajiToKana[romaji]; exists {
++		return kana
++	}
++	return romaji
++}
++
++// normalizePunctuation は中国語の句読点を日本語の休止記号へ寄せる。
++func normalizePunctuation(r rune) string {
++	switch r {
++	case '，', ',', '；', ';', '：', ':', '、':
++		return "、"
++	case '。', '.', '．':
++		return "。"
++	case '！', '!':
++		return "！"
++	case '？', '?':
++		return "？"
++	case '…', '·', '～', '~', '—':
++		return "、"
++	case '“', '”', '‘', '’', '"', '\'', '（', '）', '(', ')',
++		'《', '》', '【', '】', '[', ']', '{', '}', '<', '>', '/', '\\', '|', '`':
++		return ""
++	default:
++		return string(r)
++	}
++}
++
++// expandNumbers は数字・日付・時刻・小数・百分率を拼音の語へ展開する。
++func expandNumbers(text string) string {
++	if !strings.ContainsAny(text, "0123456789") {
++		return text
++	}
++	var builder strings.Builder
++	for i := 0; i < len(text); {
++		if loc := datePattern.FindStringIndex(text[i:]); loc != nil && loc[0] == 0 {
++			value := text[i : i+loc[1]]
++			builder.WriteString(readDate(value))
++			i += loc[1]
++			continue
++		}
++		if loc := timePattern.FindStringIndex(text[i:]); loc != nil && loc[0] == 0 {
++			value := text[i : i+loc[1]]
++			builder.WriteString(readTime(value))
++			i += loc[1]
++			continue
++		}
++		if text[i] >= '0' && text[i] <= '9' {
++			chunk, next := readNumberChunk(text, i)
++			builder.WriteString(chunk)
++			i = next
++			continue
++		}
++		builder.WriteByte(text[i])
++		i++
++	}
++	return builder.String()
++}
++
++func readNumberChunk(text string, start int) (string, int) {
++	i := start
++	for i < len(text) && (isDigit(text[i]) || text[i] == ',') {
++		i++
++	}
++	hasDot := false
++	if i+1 < len(text) && text[i] == '.' && isDigit(text[i+1]) {
++		hasDot = true
++		i++
++		for i < len(text) && isDigit(text[i]) {
++			i++
++		}
++	}
++	number := strings.ReplaceAll(text[start:i], ",", "")
++	percent := false
++	if i < len(text) && text[i] == '%' {
++		percent = true
++		i++
++	}
++	if hasDot {
++		parts := strings.SplitN(number, ".", 2)
++		result := readCardinal(parts[0]) + " dian " + readDigits(parts[1])
++		if percent {
++			result = "bai fen zhi " + result
++		}
++		return result, i
++	}
++	if percent {
++		if value, err := strconv.ParseInt(number, 10, 64); err == nil {
++			return "bai fen zhi " + readCardinalInt(value), i
++		}
++		return "bai fen zhi " + readDigits(number), i
++	}
++	return convertDigitSequence(number), i
++}
++
++func readDate(value string) string {
++	separator := "-"
++	if strings.Contains(value, "/") {
++		separator = "/"
++	}
++	parts := strings.Split(value, separator)
++	if len(parts) != 3 {
++		return value
++	}
++	return readDigits(parts[0]) + " nian " +
++		readCardinal(parts[1]) + " yue " +
++		readCardinal(parts[2]) + " ri"
++}
++
++func readTime(value string) string {
++	parts := strings.Split(value, ":")
++	result := readCardinal(parts[0]) + " dian"
++	if len(parts) > 1 && parts[1] != "00" {
++		result += " " + readCardinal(parts[1]) + " fen"
++	}
++	if len(parts) > 2 && parts[2] != "00" {
++		result += " " + readCardinal(parts[2]) + " miao"
++	}
++	return result
++}
++
++func readDigits(digits string) string {
++	var parts []string
++	for _, r := range digits {
++		if r >= '0' && r <= '9' {
++			parts = append(parts, digitPinyin[r-'0'])
++		}
++	}
++	return strings.Join(parts, " ")
++}
++
++func readCardinal(digits string) string {
++	value, err := strconv.ParseInt(strings.TrimLeft(digits, "0"), 10, 64)
++	if err != nil {
++		return readDigits(digits)
++	}
++	return readCardinalInt(value)
++}
++
++func readCardinalInt(num int64) string {
++	if num == 0 {
++		return "ling"
++	}
++	if num < 0 {
++		return "fu " + readCardinalInt(-num)
++	}
++	if num > 999999999999 {
++		return readDigits(strconv.FormatInt(num, 10))
++	}
++	var parts []string
++	if num >= 100000000 {
++		parts = append(parts, readCardinalInt(num/100000000)+" yi")
++		num %= 100000000
++		if num > 0 && num < 10000000 {
++			parts = append(parts, "ling")
++		}
++	}
++	if num >= 10000 {
++		parts = append(parts, readCardinalInt(num/10000)+" wan")
++		num %= 10000
++		if num > 0 && num < 1000 {
++			parts = append(parts, "ling")
++		}
++	}
++	if num >= 1000 {
++		parts = append(parts, digitPinyin[num/1000]+" qian")
++		num %= 1000
++		if num > 0 && num < 100 {
++			parts = append(parts, "ling")
++		}
++	}
++	if num >= 100 {
++		parts = append(parts, digitPinyin[num/100]+" bai")
++		num %= 100
++		if num > 0 && num < 10 {
++			parts = append(parts, "ling")
++		}
++	}
++	if num >= 10 {
++		if num/10 > 1 {
++			parts = append(parts, digitPinyin[num/10])
++		}
++		parts = append(parts, "shi")
++		num %= 10
++	}
++	if num > 0 {
++		parts = append(parts, digitPinyin[num])
++	}
++	return strings.Join(parts, " ")
++}
++
++func convertDigitSequence(digits string) string {
++	var values []int
++	for _, r := range digits {
++		if r >= '0' && r <= '9' {
++			values = append(values, int(r-'0'))
++		}
++	}
++	if len(values) == 0 {
++		return ""
++	}
++	if len(values) == 1 {
++		return digitPinyin[values[0]]
++	}
++	num := 0
++	for _, value := range values {
++		num = num*10 + value
++	}
++	if num == 10 {
++		return "shi"
++	}
++	if num < 20 {
++		return "shi " + digitPinyin[num-10]
++	}
++	if num < 100 {
++		if num%10 == 0 {
++			return digitPinyin[num/10] + " shi"
++		}
++		return digitPinyin[num/10] + " shi " + digitPinyin[num%10]
++	}
++	return readDigits(digits)
++}
++
++// LetterKana は英字1文字の日本語名を返す（UI のフォールバック表示にも使う）。
++func LetterKana(r rune) (string, bool) {
++	value, ok := letterKana[unicode.ToLower(r)]
++	return value, ok
++}
++
++func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+diff --git a/internal/zhja/zhja_test.go b/internal/zhja/zhja_test.go
+new file mode 100644
+index 0000000..c15768e
+--- /dev/null
++++ b/internal/zhja/zhja_test.go
+@@ -0,0 +1,51 @@
++package zhja
++
++import "testing"
++
++func TestToKanaChinese(t *testing.T) {
++	// 期待値は openutau-cn-to-ja v2.3.1 の既定表（tya/n など歌唱向けの寄せ方）に一致する。
++	cases := []struct {
++		input string
++		want  string
++	}{
++		{"你好", "にはお"},
++		{"今天天气不错", "じんちゃんちゃんちぶつお"},
++		{"我喜欢音乐", "うぉしふぁんいんゆえ"},
++		{"再见2024年", "ざいじぇんありんあすにゃん"},
++		{"100%", "ばいふぇんじいばい"},
++		{"2024-01-15", "ありんあすにゃんいゆえしうり"},
++	}
++	for _, test := range cases {
++		if got := ToKana(test.input); got != test.want {
++			t.Errorf("ToKana(%q) = %q, want %q", test.input, got, test.want)
++		}
++	}
++}
++
++func TestToKanaMixedKeepsKanaAndLatin(t *testing.T) {
++	// かなはそのまま、英字は字読み（Kagome 辞書に頼らず必ず読みが出る）。
++	got := ToKana("你好、こんにちは world")
++	want := "にはお、こんにちは ダブリューオーアールエルディー"
++	if got != want {
++		t.Fatalf("ToKana(mixed) = %q, want %q", got, want)
++	}
++}
++
++func TestToKanaPolyphone(t *testing.T) {
++	// 「音乐」は "yin le" ではなく "yin yue" と読む。
++	if got, want := ToKana("音乐"), "いんゆえ"; got != want {
++		t.Fatalf("ToKana(音乐) = %q, want %q", got, want)
++	}
++}
++
++func TestToKanaKeepsPureKana(t *testing.T) {
++	if got, want := ToKana("こんにちは、世界。"), "こんにちは、しじぇ。"; got != want {
++		t.Fatalf("ToKana(kana) = %q, want %q", got, want)
++	}
++}
++
++func TestHasHan(t *testing.T) {
++	if !HasHan("abc漢") || HasHan("abc") {
++		t.Fatal("HasHan failed")
++	}
++}

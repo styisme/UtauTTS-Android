@@ -67,8 +67,37 @@ SAF Uri ──copyToCache──► cache/imports/<原文件名>.zip
 ## 未接入的能力
 
 - `reference-matching`：需要 ONNX Runtime 与约 1 GB 模型，官方包也是可选项；
-- `exportUstx`：入参是完整工程 JSON（`project.utterances`），单段文本无法构造；
 - `writeExo` / `writeSidecars`：工程/批量导出用途；
 - CLI / HTTP Server：桌面场景。
 
 这些能力在引擎里仍然可用（`Engine.call` 直接可调），只是没有对应的移动端 UI。
+
+## 中文→日语音素器（`ja-zh`）
+
+上游 [openutau-cn-to-ja](https://github.com/styisme/openutau-cn-to-ja) 是 OpenUtau 的 C# 插件，
+用日语音源唱中文。移动端只需要「读音」这一层，因此没有复刻歌唱侧的时值分配与 VCV 逻辑：
+
+| 插件原逻辑 | 本移植（`internal/zhja`） |
+| --- | --- |
+| `Zh2JaCore` 的汉字→拼音 | `go-pinyin`（Tone3），不另建字典 |
+| `DefaultFullPinyinMap` 406 条 | `tables.go` 由 C# 源码机械生成 |
+| `DefaultPolyphoneMap` 20 条 | 同上，命中时替换为两音节 |
+| 数字 / 日期 / 时间 / 小数 / 百分比 | `expandNumbers`，恒按中文读法 |
+| `RomajiToKana` | `toKana`，含促音、拗音、长音 |
+| 标点归一 | 中文标点 → 日文标点 |
+| 英文单词 | 未做音译，按「字読み」逐字母读 |
+
+注册为 `ja-zh`：`internal/phonemizer/zhjapanese.go`，`Language` 与 `ja-kana` 同为 `ja`，
+因此音源选择、歌词列表等日语路径都能复用；`g2p/ja/analyzer.go` 在 `phonemizer == ja-zh`
+且没有显式 reading 时调用 `zhja.ToKana`。
+
+## 自动构建
+
+`.github/workflows/android.yml` 固定上游 commit、打 `engine/utautts-android.patch`、
+交叉编译两套 ABI、打包 `data.zip`、Gradle 出包并校验签名。步骤与排障见 [CI.md](CI.md)。
+
+## USTX 导出
+
+`exportUstx` 需要 `output_path` 与 `project.utterances[]`。移动端只导出单条 utterance，
+字段取 `voicebank_id / tone(C4) / language / phonemizer / model_id / mora / pause / intonation`，
+因此导出的工程在桌面 OpenUtau/UtauTTS 中可直接打开再编辑。

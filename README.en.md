@@ -6,7 +6,7 @@
 
 > A native Android port of [UtauTTS](https://github.com/yh2237/UtauTTS): the Go synthesis engine runs on-device — no Qt, no Termux, no external runtime.
 
-[![Version](https://img.shields.io/badge/version-1.1.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@ The build machine has no `/dev/kvm`, so **no on-device run was performed** — s
 
 ## 📦 Version & provenance
 
-Current: **v1.1.0** (`versionCode 2`). Full history in [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.2.0** (`versionCode 10200`). Full history in [CHANGELOG.md](CHANGELOG.md).
 
 - Upstream: [yh2237/UtauTTS](https://github.com/yh2237/UtauTTS) (MIT).
 - v1.0.0 was a minimal port built by hand (`aapt2 + javac + d8 + apksigner`).
@@ -47,6 +47,16 @@ Current: **v1.1.0** (`versionCode 2`). Full history in [CHANGELOG.md](CHANGELOG.
 - **Synthesis settings** — the 9 visible engine settings (mora/pause/lead/intonation/boundary/
   stretch/pause context/timing warp/micro-prosody), stored and sent as the engine's `settings` map.
 - **Pipeline** — analyze (reading + mora count) → waveform synthesis → playback → export WAV.
+
+## 🆕 1.2.0 highlights
+
+- **zh → ja phonemizer** (`ja-zh`), ported from `styisme/openutau-cn-to-ja`: Han → pinyin → kana,
+  406 full-pinyin mappings, 20 polyphones, numbers/dates/percents read in Chinese, Chinese punctuation → Japanese.
+- **Synthesis language + model dropdowns**: auto / Japanese / Chinese→Japanese / English / Chinese (`zh-cvvc`).
+  Auto decides by script: kana → ja, Han → ja-zh, Latin → en.
+- **USTX export** via SAF (`utautts-project`, format_version 8).
+- **CI**: GitHub Actions builds the APK (dual ABI native libs + 87 MiB `data.zip` + Gradle release),
+  uploads artifacts and publishes a Release on `v*` tags. See [docs/CI.md](docs/CI.md).
 
 ## 🏗️ Architecture
 

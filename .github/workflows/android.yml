@@ -1,0 +1,140 @@
+name: android
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: yh2237/UtauTTS
+  UPSTREAM_REF: ae063c13f2b205220f8e6fe80c68c09b3b364d0b
+  ANDROID_NDK_VERSION: 27.2.12479018
+
+jobs:
+  apk:
+    name: assembleRelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      # 1. 本仓库（Android 外壳、引擎补丁、构建脚本）
+      - name: Checkout Android repository
+        uses: actions/checkout@v4
+
+      # 2. 上游 Go 引擎源码：固定 commit，补丁基于该提交生成
+      - name: Checkout upstream engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: upstream
+          fetch-depth: 1
+
+      # 3. 把 Android 移植补丁打进上游源码（新增 cmd/utautts-android、dlopen 版 WORLD/Open JTalk、zh→ja 音素器等）
+      - name: Apply Android engine patch
+        run: git -C upstream apply --verbose "$GITHUB_WORKSPACE/engine/utautts-android.patch"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: upstream/go.mod
+          cache-dependency-path: upstream/go.sum
+          cache: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 4. 交叉编译三份 .so：libutautts.so（Go JNI）、WORLD、Open JTalk，ABI = arm64-v8a + armeabi-v7a
+      - name: Build native libraries
+        run: ./scripts/build-native-android.sh upstream app/src/main/jniLibs
+
+      # 5. 打包首启解压的运行资源：音源（Shift-JIS 文件名）、frame-intonation 模型、Open JTalk 词典
+      - name: Build runtime assets
+        run: python3 scripts/build-assets.py upstream app/src/main/assets/data.zip
+
+      # 6. 签名：优先用仓库内 engine/release.keystore（保证升级覆盖安装签名不变）；
+      #    也可以通过 ANDROID_KEYSTORE_BASE64 secret 注入自己的 keystore。
+      - name: Prepare signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > utautts.keystore
+            echo "using keystore from secret"
+          elif [ -f engine/release.keystore ]; then
+            cp engine/release.keystore utautts.keystore
+            echo "using keystore from repository"
+          else
+            keytool -genkeypair -keystore utautts.keystore -storepass utautts -keypass utautts \
+              -alias utautts -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=UtauTTS, O=UtauTTS, C=JP"
+            echo "generated throwaway keystore"
+          fi
+
+      # 7. Gradle 打包（MD3 UI、三语文案、语言/模型下拉、USTX 导出都在 app/ 里）
+      - name: Assemble release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      # 8. 校验 + 改名 + 校验和
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          VERSION=$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$ZIPALIGN" -c -P 16 4 "$APK"
+          "$APKSIGNER" verify --print-certs "$APK"
+          cp "$APK" "UtauTTS-Android-v${VERSION}.apk"
+          sha256sum "UtauTTS-Android-v${VERSION}.apk" | tee SHA256SUMS.txt
+          echo "APK_NAME=UtauTTS-Android-v${VERSION}.apk" >> "$GITHUB_ENV"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: utautts-android-${{ env.VERSION }}
+          path: |
+            ${{ env.APK_NAME }}
+            SHA256SUMS.txt
+          retention-days: 90
+
+      # 9. 打 tag（v1.2.0）时自动建 Release 并附 APK，免去手工下载 artifact
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "${APK_NAME}" SHA256SUMS.txt \
+            --title "UtauTTS Android ${GITHUB_REF_NAME}" \
+            --notes "自动构建产物，版本 ${VERSION}。签名与历史版本一致，可直接覆盖安装。"

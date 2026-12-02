@@ -6,12 +6,32 @@ App 界面支持 **简体中文 / English / 日本語**，默认跟随系统，�
 
 | 语言 | 目录 | 条目数 | 说明 |
 | --- | --- | --- | --- |
-| English（默认） | `app/src/main/res/values/strings.xml` | 83 | 系统语言不在下列两种时使用 |
-| 简体中文 | `app/src/main/res/values-zh-rCN/strings.xml` | 83 | 也覆盖 `zh-Hans` 变体 |
-| 日本語 | `app/src/main/res/values-ja/strings.xml` | 83 | — |
+| English（默认） | `app/src/main/res/values/strings.xml` | 94 | 系统语言不在下列两种时使用 |
+| 简体中文 | `app/src/main/res/values-zh-rCN/strings.xml` | 94 | 也覆盖 `zh-Hans` 变体 |
+| 日本語 | `app/src/main/res/values-ja/strings.xml` | 94 | — |
 
 `values/colors.xml` 与 `values-night/colors.xml` 只管 MD3 配色，不含文案。
 `res/xml/locales_config.xml` 声明可选语言，供 Android 13+ 的系统「应用语言」页读取。
+
+## 界面语言 ≠ 合成语言
+
+两套概念分开，互不影响：
+
+| | 作用 | 入口 |
+| --- | --- | --- |
+| **界面语言** | 菜单、按钮、提示的显示语言 | 右上角「语言」/ 系统「应用语言」 |
+| **合成语言** | 送进引擎的 `language` + `phonemizer` | 主界面「合成语言」下拉 |
+
+合成语言选项：
+
+- **自动**：按输入字符判定——含假名 → 日语；含汉字 → 中文→日语（`ja-zh`）；含拉丁字母 → 英语；
+- **日语** `ja/ja-kana`：日语音源唱日文；
+- **中文 → 日语** `ja/ja-zh`：汉字转拼音再转日语音节，让日语音源唱中文；
+- **英语** `en/en-arpasing`；
+- **中文** `zh/zh-cvvc`：需要 reference-matching 模型，包内未附带。
+
+混排输入（如「你好、こんにちは world」）在「自动」下按整体判定走 `ja-zh`：
+假名原样保留、汉字按中文读音、英文按字母读。要精确控制时直接手动选语言。
 
 ## 切换机制
 

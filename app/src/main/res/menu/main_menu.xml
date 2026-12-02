@@ -8,6 +8,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_export_ustx"
+        android:title="@string/action_export_ustx"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_language"
         android:title="@string/action_language"
         app:showAsAction="never" />

@@ -25,6 +25,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -59,10 +60,21 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQUEST_SAVE_WAV = 1001;
     private static final int REQUEST_IMPORT_ZIP = 1002;
     private static final int REQUEST_IMPORT_TREE = 1003;
+    private static final int REQUEST_SAVE_USTX = 1004;
+
+    /** 合成言語の選択肢。0 は自動判定、以降は language / phonemizer の固定組。 */
+    private static final String[][] PLANS = {
+            {"ja", "ja-kana"},
+            {"ja", "ja-kana"},
+            {"ja", "ja-zh"},
+            {"en", "en-arpasing"},
+            {"zh", "zh-cvvc"}
+    };
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<JSONObject> banks = new ArrayList<>();
+    private final List<JSONObject> models = new ArrayList<>();
 
     private Engine engine;
     private File dataDir;
@@ -71,11 +83,15 @@ public class MainActivity extends AppCompatActivity {
     private MediaPlayer player;
     private SynthSettings settings;
     private int selectedBank = 0;
+    private int selectedPlan = 0;
+    private int selectedModel = 0;
 
     private MaterialToolbar toolbar;
     private TextInputLayout voicebankField;
     private TextInputLayout textField;
     private com.google.android.material.textfield.MaterialAutoCompleteTextView voicebankInput;
+    private MaterialAutoCompleteTextView languageInput;
+    private MaterialAutoCompleteTextView modelInput;
     private TextInputEditText textInput;
     private android.widget.TextView statusView;
     private MaterialButton analyzeButton;
@@ -107,6 +123,8 @@ public class MainActivity extends AppCompatActivity {
 
         voicebankField = findViewById(R.id.voicebank_field);
         voicebankInput = findViewById(R.id.voicebank_input);
+        languageInput = findViewById(R.id.language_input);
+        modelInput = findViewById(R.id.model_input);
         textField = findViewById(R.id.text_field);
         textInput = findViewById(R.id.text_input);
         statusView = findViewById(R.id.status);
@@ -155,6 +173,8 @@ public class MainActivity extends AppCompatActivity {
         synthButton.setEnabled(false);
         saveButton.setEnabled(false);
 
+        renderPlans();
+
         textInput.setText(getString(R.string.demo_text));
 
         worker.execute(new Runnable() {
@@ -178,6 +198,10 @@ public class MainActivity extends AppCompatActivity {
         int id = item.getItemId();
         if (id == R.id.action_import) {
             showImportDialog();
+            return true;
+        }
+        if (id == R.id.action_export_ustx) {
+            exportUstx();
             return true;
         }
         if (id == R.id.action_language) {
@@ -242,11 +266,13 @@ public class MainActivity extends AppCompatActivity {
             engine = new Engine(buildConfig().toString());
             JSONObject list = callOk("voicebanks", null).getJSONObject("result");
             applyVoicebanks(list);
+            applyModels(callOk("models", null).getJSONObject("result"));
 
             main.post(new Runnable() {
                 @Override
                 public void run() {
                     renderVoicebanks();
+                    renderModels();
                     setBusy(false);
                     analyzeButton.setEnabled(!banks.isEmpty());
                     synthButton.setEnabled(!banks.isEmpty());
@@ -372,8 +398,121 @@ public class MainActivity extends AppCompatActivity {
         return banks.get(index).optString("id");
     }
 
-    private String currentLanguage() {
-        return "ja";
+    /** 現在の選択（自動ならテキストから判定）を language / phonemizer の組で返す。 */
+    private String[] currentPlan(String text) {
+        if (selectedPlan > 0 && selectedPlan < PLANS.length) {
+            return PLANS[selectedPlan];
+        }
+        if (containsKana(text)) {
+            return PLANS[1];
+        }
+        if (containsHan(text)) {
+            return PLANS[2];
+        }
+        if (containsLatin(text)) {
+            return PLANS[3];
+        }
+        return PLANS[1];
+    }
+
+    /** 選択中のモデル ID。モデルが無ければ null（エンジン既定を使う）。 */
+    private String currentModelId() {
+        if (models.isEmpty()) {
+            return null;
+        }
+        int index = Math.max(0, Math.min(selectedModel, models.size() - 1));
+        String id = models.get(index).optString("id");
+        return id.isEmpty() ? null : id;
+    }
+
+    private void renderPlans() {
+        String[] labels = {
+                getString(R.string.synth_lang_auto),
+                getString(R.string.synth_lang_ja),
+                getString(R.string.synth_lang_zhja),
+                getString(R.string.synth_lang_en),
+                getString(R.string.synth_lang_zh)
+        };
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, labels);
+        languageInput.setAdapter(adapter);
+        languageInput.setText(labels[0], false);
+        selectedPlan = 0;
+        languageInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                selectedPlan = position;
+            }
+        });
+    }
+
+    private void applyModels(JSONObject result) {
+        JSONArray list = result.optJSONArray("models");
+        models.clear();
+        selectedModel = 0;
+        if (list == null) {
+            return;
+        }
+        for (int index = 0; index < list.length(); index++) {
+            try {
+                models.add(list.getJSONObject(index));
+            } catch (JSONException ignored) {
+                // 壊れた要素は無視する
+            }
+        }
+    }
+
+    private void renderModels() {
+        if (models.isEmpty()) {
+            modelInput.setText(getString(R.string.model_default), false);
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (JSONObject model : models) {
+            String name = model.optString("name", model.optString("id"));
+            names.add(name);
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, names);
+        modelInput.setAdapter(adapter);
+        modelInput.setText(names.get(0), false);
+        selectedModel = 0;
+        modelInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                selectedModel = position;
+            }
+        });
+    }
+
+    private static boolean containsHan(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if (c >= '\u4E00' && c <= '\u9FFF') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsKana(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if ((c >= '\u3040' && c <= '\u30FF') || (c >= '\uFF66' && c <= '\uFF9D')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsLatin(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void analyze() {
@@ -395,9 +534,15 @@ public class MainActivity extends AppCompatActivity {
             public void run() {
                 try {
                     JSONObject request = new JSONObject();
+                    String[] plan = currentPlan(text);
                     request.put("text", text);
-                    request.put("language", currentLanguage());
+                    request.put("language", plan[0]);
+                    request.put("phonemizer", plan[1]);
                     request.put("voicebank_id", bankId);
+                    String modelId = currentModelId();
+                    if (modelId != null) {
+                        request.put("model_id", modelId);
+                    }
                     final JSONObject result = callOk("analyze", request.toString()).getJSONObject("result");
                     final String reading = result.optString("reading", "");
                     final JSONArray morae = result.optJSONArray("morae");
@@ -436,16 +581,17 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     final File output = new File(getCacheDir(), "utautts-out.wav");
                     JSONObject request = new JSONObject();
+                    String[] plan = currentPlan(text);
                     request.put("text", text);
-                    request.put("language", currentLanguage());
+                    request.put("language", plan[0]);
+                    request.put("phonemizer", plan[1]);
                     request.put("voicebank_id", bankId);
                     request.put("method", "waveform-synthesis");
                     request.put("output_path", output.getAbsolutePath());
                     request.put("settings", settings.toJson());
-                    JSONObject modelsResult = callOk("models", null).getJSONObject("result");
-                    JSONArray models = modelsResult.optJSONArray("models");
-                    if (models != null && models.length() > 0) {
-                        request.put("model_id", models.getJSONObject(0).optString("id"));
+                    String modelId = currentModelId();
+                    if (modelId != null) {
+                        request.put("model_id", modelId);
                     }
                     final JSONObject result = callOk("synthesize", request.toString()).getJSONObject("result");
                     final String path = result.optString("output_path", output.getAbsolutePath());
@@ -508,6 +654,95 @@ public class MainActivity extends AppCompatActivity {
         intent.setType("audio/wav");
         intent.putExtra(Intent.EXTRA_TITLE, "utautts.wav");
         startActivityForResult(intent, REQUEST_SAVE_WAV);
+    }
+
+    /** 現在の入力から USTX（OpenUtau プロジェクト）を書き出す。 */
+    private void exportUstx() {
+        final String text = textInput.getText() == null ? "" : textInput.getText().toString().trim();
+        if (text.isEmpty()) {
+            textField.setError(getString(R.string.err_text_required));
+            return;
+        }
+        if (engine == null || currentBankId() == null) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, "utautts.ustx");
+        startActivityForResult(intent, REQUEST_SAVE_USTX);
+    }
+
+    private void writeUstx(final Uri target) {
+        final String text = textInput.getText() == null ? "" : textInput.getText().toString().trim();
+        final String bankId = currentBankId();
+        if (text.isEmpty() || bankId == null || engine == null) {
+            return;
+        }
+        setBusy(true);
+        setStatus(getString(R.string.processing));
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File temp = new File(getCacheDir(), "utautts.ustx");
+                    JSONObject request = new JSONObject();
+                    request.put("output_path", temp.getAbsolutePath());
+                    String[] plan = currentPlan(text);
+                    JSONObject utterance = new JSONObject();
+                    utterance.put("text", text);
+                    utterance.put("voicebank_id", bankId);
+                    utterance.put("tone", "C4");
+                    utterance.put("language", plan[0]);
+                    utterance.put("phonemizer", plan[1]);
+                    utterance.put("method", "waveform-synthesis");
+                    String modelId = currentModelId();
+                    if (modelId != null) {
+                        utterance.put("model_id", modelId);
+                    }
+                    utterance.put("mora_duration_ms", settings.mora);
+                    utterance.put("pause_duration_ms", settings.pause);
+                    utterance.put("intonation", settings.intonation);
+                    utterance.put("apply_pitch", true);
+                    JSONObject cache = new JSONObject();
+                    cache.put("reading", "");
+                    cache.put("morae", new JSONArray());
+                    utterance.put("analysis_cache", cache);
+                    JSONObject project = new JSONObject();
+                    project.put("format", "utautts-project");
+                    project.put("format_version", 8);
+                    JSONArray utterances = new JSONArray();
+                    utterances.put(utterance);
+                    project.put("utterances", utterances);
+                    request.put("project", project);
+                    callOk("exportUstx", request.toString());
+                    try (InputStream input = new FileInputStream(temp);
+                         OutputStream output = getContentResolver().openOutputStream(target)) {
+                        if (output == null) {
+                            throw new IOException("cannot open destination");
+                        }
+                        byte[] buffer = new byte[1 << 16];
+                        int read;
+                        while ((read = input.read(buffer)) > 0) {
+                            output.write(buffer, 0, read);
+                        }
+                    }
+                    final String name = displayName(target, "utautts.ustx");
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false);
+                            setStatus(getString(R.string.msg_exported, name));
+                            Toast.makeText(MainActivity.this,
+                                    getString(R.string.msg_exported, name), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } catch (Throwable error) {
+                    fail(getString(R.string.err_export, messageOf(error)), error);
+                }
+            }
+        });
     }
 
     private void showImportDialog() {
@@ -728,6 +963,8 @@ public class MainActivity extends AppCompatActivity {
             startImportZip(uri);
         } else if (requestCode == REQUEST_IMPORT_TREE) {
             startImportTree(uri);
+        } else if (requestCode == REQUEST_SAVE_USTX) {
+            writeUstx(uri);
         }
     }
 
@@ -764,6 +1001,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String displayName(Uri uri) {
+        return displayName(uri, "utautts.wav");
+    }
+
+    private String displayName(Uri uri, String fallback) {
         try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME},
                 null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
@@ -772,7 +1013,7 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {
             // fall through
         }
-        return "utautts.wav";
+        return fallback;
     }
 
     /** エンベロープ {"ok":..,"result":..} を検査し、ok なら JSON 全体を返す。 */

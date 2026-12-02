@@ -95,4 +95,15 @@
     <string name="demo_text">Hello, the weather is nice today.</string>
     <string name="detail_oto">OTO files</string>
     <string name="detail_phonemes">Phonemes</string>
+    <string name="hint_language">Synthesis language</string>
+    <string name="hint_model">Model</string>
+    <string name="synth_lang_auto">Auto (detect kana / hanzi / latin)</string>
+    <string name="synth_lang_ja">Japanese</string>
+    <string name="synth_lang_zhja">Chinese → Japanese kana</string>
+    <string name="synth_lang_en">English</string>
+    <string name="synth_lang_zh">Chinese (zh-cvvc)</string>
+    <string name="action_export_ustx">Export USTX</string>
+    <string name="msg_exported">Exported: %1$s</string>
+    <string name="err_export">Export failed: %1$s</string>
+    <string name="model_default">Built-in model</string>
 </resources>

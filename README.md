@@ -6,7 +6,7 @@
 
 > 把 [UtauTTS](https://github.com/yh2237/UtauTTS) 的 Go 合成引擎完整搬进 Android 的原生应用：离线运行，不需要 Qt、Termux 或任何外部运行时。
 
-[![Version](https://img.shields.io/badge/version-1.1.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -28,11 +28,12 @@
 
 ## 📦 版本与溯源
 
-当前版本：**v1.1.0**（`versionCode 2`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：**v1.2.0**（`versionCode 10200`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 - **上游**：[yh2237/UtauTTS](https://github.com/yh2237/UtauTTS)（MIT）。Go 引擎、WORLD、Open JTalk、音源与模型均来自上游/官方发行包。
 - **v1.0.0**：最小可用移植。手工 `aapt2 + javac + d8 + apksigner` 构建，单个 Spinner + 文本框的极简界面。
-- **v1.1.0**：本次重构。换成 Gradle + AGP，界面全面 MD3 化，加入中/英/日三语与声库导入，补齐分析预览、合成设置、音源详情。
+- **v1.1.0**：换成 Gradle + AGP，界面全面 MD3 化，加入中/英/日三语与声库导入，补齐分析预览、合成设置、音源详情。
+- **v1.2.0**：接入中文→日语音素器（`ja-zh`）、合成语言与模型下拉、USTX 导出，构建迁移到 GitHub Actions。
 - **包名不变**（`org.utautts.mobile`），签名沿用同一 keystore，可直接覆盖安装 v1.0.0。
 
 ---
@@ -45,10 +46,24 @@
 - 结果区用卡片呈现「读音 / 时长 / 采样率与单元数」，导入有独立进度弹窗。
 
 ### 🌏 中 / 英 / 日 三语
-- 全部文案走资源：`values`（英文兜底）、`values-zh-rCN`、`values-ja`，共 83 条/语种。
+- 全部文案走资源：`values`（英文兜底）、`values-zh-rCN`、`values-ja`，共 94 条/语种。
 - **自动识别**：默认跟随系统，系统是中文/日文时自动命中。
 - **手动切换**：右上角「语言」→ 跟随系统 / 简体中文 / English / 日本語。
 - API 33+ 注册进系统「应用语言」设置；API 21–32 由 AppCompat `autoStoreLocales` 持久化。
+
+### 🈶 中文 → 日语读音（`ja-zh`）
+- 移植 [openutau-cn-to-ja](https://github.com/styisme/openutau-cn-to-ja) 的读音核心：汉字先转拼音，再映射成日语音节。
+- 覆盖 406 条全拼映射与 20 条多音字；数字、百分比、小数、日期、时间按中文读法展开；中文标点转日文标点。
+- 典型读音：`天` → `tya+n`（ちゃん）、`花` → `ふぁ`、`音乐` → `いんゆえ`。
+
+### 🎛️ 合成语言与模型
+- 「合成语言」下拉：**自动** / 日语 / 中文→日语 / 英语 / 中文（`zh-cvvc`）。
+- **自动**按字符判定优先级：含假名 → 日语；含汉字 → 中文→日语；含拉丁字母 → 英语。
+- 「模型」下拉由引擎 `models` 动态填充，不再硬取第一个模型。
+
+### 💾 USTX 导出
+- 菜单「导出 USTX」走 SAF 保存，写出 `utautts-project`（`format_version` 8），
+  含 text、voicebank_id、tone、language、phonemizer、model_id、mora/pause/intonation。
 
 ### 📥 声库导入（移植 OpenUtau 行为）
 - **ZIP / UAR**：Shift-JIS 文件名自动解码、ZipSlip 防护、跳过 `install.txt`、单一顶层目录识别。
@@ -116,39 +131,30 @@ Java UI (MainActivity / SettingsActivity)
 
 ---
 
-## 🔧 构建
+## 🔧 构建（GitHub Actions）
 
-前置：Android SDK 35 / Build-Tools 35、JDK 17、Go 1.27+、NDK r27、CMake/Ninja，以及上游 UtauTTS 源码。
+APK 全部由 CI 产出，工作流见 `.github/workflows/android.yml`，细节见 [docs/CI.md](docs/CI.md)。
+
+- **push 到 main**：构建并上传 artifact；
+- **push `v*` tag**：构建 + 自动创建 Release，附 APK 与 `SHA256SUMS.txt`；
+- **手动**：Actions 页面 `Run workflow`。
+
+流水线：检出本仓库 → 检出上游固定 commit（`ae063c1`）→ `git apply engine/utautts-android.patch`
+→ `scripts/build-native-android.sh`（Go c-shared + WORLD + Open JTalk，双 ABI）
+→ `scripts/build-assets.py`（音源 Shift-JIS 解码、模型、JTalk 词典 → `data.zip`）
+→ `./gradlew :app:assembleRelease` → `zipalign` / `apksigner` 校验 → 上传。
+
+本地复现：
 
 ```bash
-# 1) 交叉编译 WORLD / Open JTalk（16KB 页对齐）
-cmake -S native -B build/native-android-arm64 -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
-  -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
-cmake --build build/native-android-arm64 -j
+export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018
+export UPSTREAM=/path/to/UtauTTS          # 已 apply 补丁
 
-# 2) Go 引擎（c-shared + JNI）
-GOOS=android GOARCH=arm64 CGO_ENABLED=1 \
-  CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang \
-  go build -buildmode=c-shared -trimpath \
-  -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" \
-  -o app/src/main/jniLibs/arm64-v8a/libutautts.so ./cmd/utautts-android
-
-# 3) 资源包
-cd android/data && zip -q -r -6 ../app/src/main/assets/data.zip voice models runtime
-
-# 4) 出包
-./build.sh        # 等价于 gradle :app:assembleRelease
+./scripts/build-native-android.sh "$UPSTREAM" app/src/main/jniLibs
+python3 scripts/build-assets.py "$UPSTREAM" app/src/main/assets/data.zip
+cp engine/release.keystore utautts.keystore
+./gradlew --no-daemon :app:assembleRelease
 ```
-
-- `local.properties` 的 `sdk.dir` 按本机修改（已 gitignore）。
-- 签名默认读 `../utautts.keystore`（alias/密码 `utautts`，可用 `UTAUTTS_STORE_PASSWORD` 等环境变量覆盖）；
-  无该文件时 release 不签名。
-- 仓库不含 `assets/data.zip`、`jniLibs/`、`.so`、keystore 与 APK。
-
----
 
 ## ✅ 验证状态
 
@@ -170,9 +176,9 @@ cd android/data && zip -q -r -6 ../app/src/main/assets/data.zip voice models run
 
 - `reference-matching`（Kokoro/WavLM）需要约 1 GB ONNX 模型与 ONNX Runtime，官方包本身是可选资源，本 APK 未内置。
 - 仅 ARM ABI；x86_64 模拟器需自行补编译产物。
-- `exportUstx` 需要完整工程 JSON（`project.utterances`），不是一段文本能直接导出的，故未接入 UI。
 - CLI / HTTP Server 属于桌面场景，未移植。
-- 内置模型只有 `frame-intonation-tcn-v12`，因此没有做模型下拉框。
+- 内置模型只有 `frame-intonation-tcn-v12`；下拉框已做，填入更多模型即可扩展。
+- 中日混排里的英文单词按「字読み」逐字母读，尚未做英语音译。
 - 内置音源为足立レイ ver3.5.0，使用请遵循其原始条款。
 
 ---
