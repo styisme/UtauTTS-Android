@@ -68,7 +68,8 @@ public class MainActivity extends AppCompatActivity {
             {"ja", "ja-kana"},
             {"ja", "ja-zh"},
             {"en", "en-arpasing"},
-            {"zh", "zh-cvvc"}
+            {"zh", "zh-cvvc"},
+            {"ja", "en-ja"}
     };
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -403,6 +404,31 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 現在の選択（自動ならテキストから判定）を language / phonemizer の組で返す。 */
+    /** 与对话页相同：en-ja 先转 ARPAbet→假名；中文计划关闭自动语调。 */
+    private String[] prepareRequest(JSONObject request, String text, String[] plan) throws JSONException {
+        if (plan != null && "en-ja".equals(plan[1])) {
+            try {
+                JSONObject analyze = new JSONObject();
+                analyze.put("text", text);
+                analyze.put("language", "en");
+                analyze.put("phonemizer", "en-arpasing");
+                JSONObject result = callOk("analyze", analyze.toString()).getJSONObject("result");
+                String kana = EnglishToJapanese.fromArpabet(result.optString("reading", ""));
+                if (!kana.isEmpty()) {
+                    request.put("reading", kana);
+                    request.put("apply_pitch", false);
+                    return new String[]{"ja", "ja-kana"};
+                }
+            } catch (Throwable ignored) {
+                return plan;
+            }
+        }
+        if (plan != null && ("ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1]))) {
+            request.put("apply_pitch", false);
+        }
+        return plan;
+    }
+
     private String[] currentPlan(String text) {
         if (selectedPlan > 0 && selectedPlan < PLANS.length) {
             return PLANS[selectedPlan];
@@ -435,7 +461,8 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.synth_lang_ja),
                 getString(R.string.synth_lang_zhja),
                 getString(R.string.synth_lang_en),
-                getString(R.string.synth_lang_zh)
+                getString(R.string.synth_lang_zh),
+                getString(R.string.synth_lang_enja)
         };
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_list_item_1, labels);
@@ -591,6 +618,7 @@ public class MainActivity extends AppCompatActivity {
                     JSONObject request = new JSONObject();
                     String[] plan = currentPlan(text);
                     request.put("text", text);
+                    plan = prepareRequest(request, text, plan);
                     request.put("language", plan[0]);
                     request.put("phonemizer", plan[1]);
                     request.put("voicebank_id", bankId);
@@ -698,6 +726,8 @@ public class MainActivity extends AppCompatActivity {
                     JSONObject request = new JSONObject();
                     request.put("output_path", temp.getAbsolutePath());
                     String[] plan = currentPlan(text);
+                    JSONObject placeholder = new JSONObject();
+                    plan = prepareRequest(placeholder, text, plan);
                     JSONObject utterance = new JSONObject();
                     utterance.put("text", text);
                     utterance.put("voicebank_id", bankId);
@@ -705,6 +735,10 @@ public class MainActivity extends AppCompatActivity {
                     utterance.put("language", plan[0]);
                     utterance.put("phonemizer", plan[1]);
                     utterance.put("method", "waveform-synthesis");
+                    String reading = placeholder.optString("reading", "");
+                    if (!reading.isEmpty()) {
+                        utterance.put("reading", reading);
+                    }
                     String modelId = currentModelId();
                     if (modelId != null) {
                         utterance.put("model_id", modelId);
@@ -712,10 +746,20 @@ public class MainActivity extends AppCompatActivity {
                     utterance.put("mora_duration_ms", settings.mora);
                     utterance.put("pause_duration_ms", settings.pause);
                     utterance.put("intonation", settings.intonation);
-                    utterance.put("apply_pitch", true);
+                    boolean foreign = "ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1])
+                            || "en-ja".equals(plan[1]);
+                    utterance.put("apply_pitch", !foreign);
+                    JSONObject analyzeRequest = new JSONObject();
+                    analyzeRequest.put("text", reading.isEmpty() ? text : reading);
+                    analyzeRequest.put("language", plan[0]);
+                    analyzeRequest.put("phonemizer", plan[1]);
+                    analyzeRequest.put("voicebank_id", bankId);
+                    JSONObject analyzed = callOk("analyze", analyzeRequest.toString())
+                            .getJSONObject("result");
                     JSONObject cache = new JSONObject();
-                    cache.put("reading", "");
-                    cache.put("morae", new JSONArray());
+                    cache.put("reading", analyzed.optString("reading", reading));
+                    JSONArray morae = analyzed.optJSONArray("morae");
+                    cache.put("morae", morae == null ? new JSONArray() : morae);
                     utterance.put("analysis_cache", cache);
                     JSONObject project = new JSONObject();
                     project.put("format", "utautts-project");
@@ -785,40 +829,35 @@ public class MainActivity extends AppCompatActivity {
             setStatus(getString(R.string.status_not_ready));
             return;
         }
+        VoicebankEncodingDialog.show(this, uri, new VoicebankEncodingDialog.Callback() {
+            @Override
+            public void onChosen(VoicebankInstaller.Encoding fileName,
+                                 VoicebankInstaller.Encoding text) {
+                installZipWithEncoding(uri, fileName, text);
+            }
+        });
+    }
+
+    /** 与对话页相同：ZIP 在 Java 侧按用户选择的编码解压。 */
+    private void installZipWithEncoding(final Uri uri,
+                                        final VoicebankInstaller.Encoding fileName,
+                                        final VoicebankInstaller.Encoding text) {
         showImportProgress();
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                String display = VoicebankInstaller.displayName(MainActivity.this, uri);
-                File imports = new File(getCacheDir(), "imports");
-                if (!imports.isDirectory() && !imports.mkdirs()) {
-                    failImport(new IOException("cannot create " + imports));
-                    return;
-                }
-                // エンジンは「ルート直下にファイルがある ZIP」のフォルダ名に
-                // アーカイブ名を使うため、元のファイル名を保ったままコピーする。
-                File cache = new File(imports, VoicebankInstaller.baseName(display) + ".zip");
                 try {
-                    VoicebankInstaller.copyToCache(MainActivity.this, uri, cache,
+                    String installed = VoicebankInstaller.installArchive(
+                            MainActivity.this, uri, voiceDir, fileName, text,
                             new VoicebankInstaller.Progress() {
                                 @Override
                                 public void onProgress(int percent, String label) {
                                     updateImportProgress(percent, label);
                                 }
                             });
-                    JSONObject request = new JSONObject();
-                    request.put("zip_path", cache.getAbsolutePath());
-                    JSONObject result = callOk("installVoicebank", request.toString()).getJSONObject("result");
-                    String installed = result.optString("installed", "");
-                    if (!installed.isEmpty()) {
-                        VoicebankInstaller.postProcess(new File(voiceDir, installed));
-                    }
                     refreshAfterImport(installed);
                 } catch (Throwable error) {
                     failImport(error);
-                } finally {
-                    //noinspection ResultOfMethodCallIgnored
-                    cache.delete();
                 }
             }
         });

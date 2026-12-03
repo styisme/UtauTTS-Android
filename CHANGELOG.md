@@ -12,6 +12,26 @@
 
 ---
 
+## [1.10.0] - 2026-12-03
+
+移动端体验补全：滚动兼容、Android TTS 修复、中文语调、OpenUtau ENtoJA、声库编码选择、USTX 导出与连续播放。
+
+### Added
+- 对话页溢出菜单新增「全部导出为 USTX」与「连续播放」。USTX 会为每张卡片生成 utterance、分析缓存、手动时长/音高；连续播放从第一张卡片开始，按队列依次合成并播放。
+- 新增 OpenUtau「EN to JA」轻量移植：先用引擎 en-arpasing 得到 ARPAbet，再按 en2ja 替换表转成日语假名，交给 ja-kana 合成；该模式关闭自动语调，避免英文句子被日语 pitch 模型拉出怪声。
+- 声库 ZIP 导入新增编码选择框：压缩包文件名编码、包内文本编码（自动 / UTF-8 / Shift-JIS）。ZIP 在 Java 侧解压，文本统一转 UTF-8，`character.yaml` 的 `text_encoding` 同步改为 UTF-8。
+- 对话框内容统一放进 ScrollView，小屏/横屏可滚动；主界面、设置页、对话页与编辑页的滚动容器复核。
+
+### Fixed
+- Android TTS：补全 `onGetVoices` / `onGetDefaultVoiceNameFor` / `onLoadVoice` / `onIsValidVoiceName` 等系统 TTS 引擎必需接口；TTS 与界面共用 `EngineRuntime` 引擎，避免同进程双份模型 OOM。
+- 中文语调：`ja-zh` / `zh-cvvc` 计划关闭引擎自动语调（`apply_pitch=false`），避免日语韵律模型把中文四声预测成明显错误的高低起伏。
+
+### Known limits
+- ENtoJA 是轻量移植，不包含 C# 版全部别名探测和词典；复杂英文单词的假名近似可能与桌面 OpenUtau 不完全一致。
+- 仍未真机验证；TTS 在具体 ROM 的系统语音设置、连续播放长对话、USTX 在 OpenUtau 中打开需要实测。
+
+---
+
 ## [1.9.0] - 2026-12-03
 
 新增「导出全部音频」：把对话里的所有 utterance 按顺序批量合成，合并成一个 WAV 后导出。

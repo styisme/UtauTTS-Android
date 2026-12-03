@@ -1,10 +1,12 @@
 package org.utautts.mobile;
 
 import android.media.AudioFormat;
+import android.os.Build;
 import android.speech.tts.SynthesisCallback;
 import android.speech.tts.SynthesisRequest;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.TextToSpeechService;
+import android.speech.tts.Voice;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -13,6 +15,9 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -27,6 +32,7 @@ public class TtsService extends TextToSpeechService {
     private final Object engineLock = new Object();
 
     private Engine engine;
+    private boolean engineAcquired;
     private String defaultBankId;
     private volatile String lastLanguage = "jpn";
     private volatile boolean stopRequested;
@@ -52,6 +58,67 @@ public class TtsService extends TextToSpeechService {
     protected String[] onGetLanguage() {
         // TextToSpeechService 要求 [ISO 639-2 语言, 国家, 变体]
         return new String[]{lastLanguage, "", ""};
+    }
+
+    // ------------------------------------------------------------------
+    // 系统 TTS 设置页的声库 / 语言列表
+    //
+    // 只实现 onGetLanguage 时，部分 ROM 的「文字转语音」设置页会认为引擎没有
+    // 可用 voice，从而根本不在列表里显示或直接判定不可用。这里按 Android
+    // TextToSpeechService 的标准实现补上 voice 枚举。
+    // ------------------------------------------------------------------
+
+    @Override
+    public List<Voice> onGetVoices() {
+        List<Voice> voices = new ArrayList<>();
+        voices.add(voice("utautts-ja", Locale.JAPANESE));
+        voices.add(voice("utautts-zh", Locale.SIMPLIFIED_CHINESE));
+        voices.add(voice("utautts-en", Locale.US));
+        return voices;
+    }
+
+    @Override
+    public String onGetDefaultVoiceNameFor(String lang, String country, String variant) {
+        String code = lang == null ? "" : lang.toLowerCase(Locale.ROOT);
+        if (code.equals("zho") || code.equals("zh") || code.equals("cmn")) {
+            return "utautts-zh";
+        }
+        if (code.equals("eng") || code.equals("en")) {
+            return "utautts-en";
+        }
+        return "utautts-ja";
+    }
+
+    @Override
+    public int onIsValidVoiceName(String voiceName) {
+        return "utautts-ja".equals(voiceName) || "utautts-zh".equals(voiceName)
+                || "utautts-en".equals(voiceName)
+                ? TextToSpeech.SUCCESS : TextToSpeech.ERROR;
+    }
+
+    @Override
+    public int onLoadVoice(String voiceName) {
+        if ("utautts-zh".equals(voiceName)) {
+            lastLanguage = "zho";
+            return TextToSpeech.SUCCESS;
+        }
+        if ("utautts-en".equals(voiceName)) {
+            lastLanguage = "eng";
+            return TextToSpeech.SUCCESS;
+        }
+        if ("utautts-ja".equals(voiceName)) {
+            lastLanguage = "jpn";
+            return TextToSpeech.SUCCESS;
+        }
+        return TextToSpeech.ERROR;
+    }
+
+    private static Voice voice(String name, Locale locale) {
+        if (Build.VERSION.SDK_INT < 21) {
+            return null;
+        }
+        return new Voice(name, locale, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL,
+                false, new HashSet<String>());
     }
 
     @Override
@@ -105,6 +172,9 @@ public class TtsService extends TextToSpeechService {
             // 引擎单次限制 500 字符，按句子打包，避免长段落被拒绝。
             for (String chunk : splitForEngine(text, 450)) {
                 if (stopRequested) {
+                    if (!started) {
+                        callback.error(TextToSpeech.ERROR_SYNTHESIS);
+                    }
                     return;
                 }
                 File wav = new File(dir, "utt_" + System.nanoTime() + ".wav");
@@ -119,6 +189,10 @@ public class TtsService extends TextToSpeechService {
                     synth.put("method", "waveform-synthesis");
                     synth.put("output_path", wav.getAbsolutePath());
                     synth.put("settings", SynthSettings.load(this).toJson());
+                    if ("ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1])) {
+                        // 与对话页一致：日语声库唱中文时关闭自动语调
+                        synth.put("apply_pitch", false);
+                    }
                     String modelId = selectedModelId(runtime);
                     if (modelId != null) {
                         synth.put("model_id", modelId);
@@ -208,8 +282,11 @@ public class TtsService extends TextToSpeechService {
             if (engine != null) {
                 return engine;
             }
-            EngineRuntime.ensureData(this, null);
-            engine = new Engine(EngineRuntime.buildConfig(this).toString());
+            // 与对话页 / 编辑页共用 EngineRuntime 的共享实例：
+            // TTS 服务与界面在同一进程，若各自再 new Engine 会同时驻留两份模型，
+            // 低内存机型上很容易 OOM，表现为系统 TTS“完全没声音”。
+            engine = EngineRuntime.acquire(this);
+            engineAcquired = true;
             return engine;
         }
     }
@@ -245,7 +322,7 @@ public class TtsService extends TextToSpeechService {
     }
 
     private static JSONObject callOk(Engine runtime, String method, String request) throws JSONException {
-        String raw = runtime.call(method, request);
+        String raw = EngineRuntime.call(runtime, method, request);
         if (raw == null) {
             throw new JSONException(method + ": no response");
         }
@@ -406,10 +483,11 @@ public class TtsService extends TextToSpeechService {
     @Override
     public void onDestroy() {
         synchronized (engineLock) {
-            if (engine != null) {
-                engine.close();
-                engine = null;
+            if (engineAcquired) {
+                EngineRuntime.release();
+                engineAcquired = false;
             }
+            engine = null;
         }
         super.onDestroy();
     }

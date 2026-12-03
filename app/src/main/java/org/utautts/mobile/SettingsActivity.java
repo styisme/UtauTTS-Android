@@ -73,7 +73,8 @@ public class SettingsActivity extends AppCompatActivity {
                 getString(R.string.synth_lang_ja),
                 getString(R.string.synth_lang_zhja),
                 getString(R.string.synth_lang_en),
-                getString(R.string.synth_lang_zh)
+                getString(R.string.synth_lang_zh),
+                getString(R.string.synth_lang_enja)
         };
         languageInput.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_list_item_1, languageLabels));

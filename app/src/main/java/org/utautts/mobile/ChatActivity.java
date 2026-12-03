@@ -82,6 +82,7 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQUEST_IMPORT_TREE = 1003;
     private static final int REQUEST_EDIT_UTTERANCE = 1004;
     private static final int REQUEST_EXPORT_AUDIO = 1005;
+    private static final int REQUEST_EXPORT_USTX = 1006;
     /** 合并导出时，句间留白，避免两句粘连。 */
     private static final int EXPORT_GAP_MS = 160;
 
@@ -91,7 +92,9 @@ public class ChatActivity extends AppCompatActivity {
             {"ja", "ja-kana"},
             {"ja", "ja-zh"},
             {"en", "en-arpasing"},
-            {"zh", "zh-cvvc"}
+            {"zh", "zh-cvvc"},
+            // OpenUtau ENtoJA：先用 en-arpasing 得到 ARPAbet，再转假名交给 ja-kana
+            {"ja", "en-ja"}
     };
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -123,6 +126,8 @@ public class ChatActivity extends AppCompatActivity {
     private boolean exporting;
     private File pendingExportFile;
     private String pendingExportName = "utautts.wav";
+    private File pendingUstxFile;
+    private String pendingUstxName = "utautts.ustx";
     /** 立绘缓存：对话里可能有多条消息属于不同声库，切换时不能每次重新解码大图。 */
     private final Map<Integer, PortraitEntry> portraits = new LinkedHashMap<>();
     /** 卡片头像用的小图（按声库下标缓存，避免每次切声库都解码大图）。 */
@@ -287,6 +292,14 @@ public class ChatActivity extends AppCompatActivity {
         }
         if (id == R.id.action_export_audio) {
             exportConversationAudio();
+            return true;
+        }
+        if (id == R.id.action_export_ustx) {
+            exportConversationUstx();
+            return true;
+        }
+        if (id == R.id.action_play_all) {
+            playAllCards();
             return true;
         }
         if (id == R.id.action_single) {
@@ -713,6 +726,7 @@ public class ChatActivity extends AppCompatActivity {
                     if (wholeCard && card.reading != null && !card.reading.isEmpty()) {
                         request.put("reading", card.reading);
                     }
+                    plan = prepareRequest(request, sentence, plan);
                     request.put("language", plan[0]);
                     request.put("phonemizer", plan[1]);
                     request.put("voicebank_id", card.bankId);
@@ -955,8 +969,10 @@ public class ChatActivity extends AppCompatActivity {
                 if (item.reading != null && !item.reading.isEmpty()) {
                     request.put("reading", item.reading);
                 }
-                request.put("language", item.language);
-                request.put("phonemizer", item.phonemizer);
+                String[] plan = prepareRequest(request, item.text,
+                        new String[]{item.language, item.phonemizer});
+                request.put("language", plan[0]);
+                request.put("phonemizer", plan[1]);
                 request.put("voicebank_id", item.bankId);
                 request.put("method", "waveform-synthesis");
                 request.put("output_path", segment.getAbsolutePath());
@@ -1030,6 +1046,261 @@ public class ChatActivity extends AppCompatActivity {
             output.delete();
             failExport(error);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 对话页 USTX 导出：全部卡片 → 一个 USTX 工程
+    // ------------------------------------------------------------------
+
+    private void exportConversationUstx() {
+        if (exporting) {
+            return;
+        }
+        if (engine == null || cards.isEmpty()) {
+            Toast.makeText(this, R.string.export_ustx_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        stopConversation();
+        exporting = true;
+        sendButton.setEnabled(false);
+        stopButton.setVisibility(View.GONE);
+        progress.setVisibility(View.VISIBLE);
+        progress.setIndeterminate(false);
+        progress.setProgressCompat(0, false);
+        setStatus(getString(R.string.export_ustx_progress, 0, cards.size()));
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                doExportUstx();
+            }
+        });
+    }
+
+    private void doExportUstx() {
+        File output = new File(chatAudioDir, "chat_export.ustx");
+        try {
+            JSONArray utterances = new JSONArray();
+            for (int index = 0; index < cards.size(); index++) {
+                Card card = cards.get(index);
+                if (card.text == null || card.text.trim().isEmpty()) {
+                    continue;
+                }
+                String bankId = card.bankId;
+                if (bankId == null || bankId.isEmpty()) {
+                    bankId = currentBankId();
+                }
+                if (bankId == null || bankId.isEmpty()) {
+                    continue;
+                }
+                String[] plan = currentPlan(card.text);
+                boolean enToJa = "en-ja".equals(plan[1]);
+                String analyzeText = card.text;
+                String reading = card.reading == null ? "" : card.reading;
+                if (enToJa) {
+                    JSONObject arpaRequest = new JSONObject();
+                    arpaRequest.put("text", card.text);
+                    arpaRequest.put("language", "en");
+                    arpaRequest.put("phonemizer", "en-arpasing");
+                    arpaRequest.put("voicebank_id", bankId);
+                    String kana = EnglishToJapanese.fromArpabet(callOk("analyze", arpaRequest.toString())
+                            .getJSONObject("result").optString("reading", ""));
+                    if (!kana.isEmpty()) {
+                        reading = kana;
+                        analyzeText = kana;
+                    }
+                    plan = new String[]{"ja", "ja-kana"};
+                } else if (reading != null && !reading.isEmpty()
+                        && "ja-kana".equals(plan[1])) {
+                    // 编辑器保存的假名读音优先，避免重新分词后音素变化
+                    analyzeText = reading;
+                }
+
+                JSONObject analyzeRequest = new JSONObject();
+                analyzeRequest.put("text", analyzeText);
+                analyzeRequest.put("language", plan[0]);
+                analyzeRequest.put("phonemizer", plan[1]);
+                analyzeRequest.put("voicebank_id", bankId);
+                JSONObject analyzed = callOk("analyze", analyzeRequest.toString()).getJSONObject("result");
+                if (reading == null || reading.isEmpty()) {
+                    reading = analyzed.optString("reading", "");
+                }
+                JSONArray morae = analyzed.optJSONArray("morae");
+                if (morae == null) {
+                    morae = new JSONArray();
+                }
+
+                JSONObject utterance = new JSONObject();
+                utterance.put("text", card.text);
+                utterance.put("voicebank_id", bankId);
+                utterance.put("language", plan[0]);
+                utterance.put("phonemizer", plan[1]);
+                utterance.put("method", "waveform-synthesis");
+                utterance.put("tone", "C4");
+                utterance.put("mora_duration_ms", settings.mora);
+                utterance.put("pause_duration_ms", settings.pause);
+                utterance.put("intonation", settings.intonation);
+                boolean foreign = enToJa || "ja-zh".equals(plan[1])
+                        || "zh-cvvc".equals(plan[1]);
+                utterance.put("apply_pitch", !foreign);
+                String modelId = currentModelId();
+                if (modelId != null && !modelId.isEmpty()) {
+                    utterance.put("model_id", modelId);
+                }
+
+                if (card.moraDurations != null && card.moraDurations.length > 0) {
+                    JSONArray durations = new JSONArray();
+                    for (int duration : card.moraDurations) {
+                        durations.put(duration);
+                    }
+                    utterance.put("mora_durations_ms", durations);
+                    utterance.put("manual_mora_duration_edited", true);
+                }
+                if (card.manualPitchJson != null && !card.manualPitchJson.isEmpty()) {
+                    JSONObject manual = new JSONObject(card.manualPitchJson);
+                    JSONArray points = manual.optJSONArray("points");
+                    JSONArray pitchPoints = new JSONArray();
+                    int length = morae.length();
+                    for (int i = 0; i < length; i++) {
+                        pitchPoints.put(0.0);
+                    }
+                    if (points != null) {
+                        for (int i = 0; i < points.length(); i++) {
+                            JSONObject point = points.optJSONObject(i);
+                            if (point == null) {
+                                continue;
+                            }
+                            int position = point.optInt("position", point.optInt("mora", -1));
+                            if (position >= 0 && position < length) {
+                                pitchPoints.put(position, point.optDouble("cents", 0.0));
+                            }
+                        }
+                    }
+                    utterance.put("pitch_points", pitchPoints);
+                    utterance.put("manual_pitch_edited", true);
+                }
+
+                JSONObject cache = new JSONObject();
+                cache.put("reading", reading);
+                cache.put("morae", morae);
+                utterance.put("analysis_cache", cache);
+                utterances.put(utterance);
+
+                final int done = index + 1;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        progress.setProgressCompat(done, true);
+                        setStatus(getString(R.string.export_ustx_progress, done, cards.size()));
+                    }
+                });
+            }
+            if (utterances.length() == 0) {
+                throw new IOException("nothing to export");
+            }
+            JSONObject project = new JSONObject();
+            project.put("format", "utautts-project");
+            project.put("format_version", 8);
+            project.put("utterances", utterances);
+            JSONObject request = new JSONObject();
+            request.put("output_path", output.getAbsolutePath());
+            request.put("project", project);
+            callOk("exportUstx", request.toString());
+            final File ready = output;
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    onUstxReady(ready);
+                }
+            });
+        } catch (Throwable error) {
+            //noinspection ResultOfMethodCallIgnored
+            output.delete();
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    exporting = false;
+                    progress.setVisibility(View.GONE);
+                    sendButton.setEnabled(!banks.isEmpty());
+                    setStatus(getString(R.string.export_ustx_failed, messageOf(error)));
+                }
+            });
+        }
+    }
+
+    private void onUstxReady(File file) {
+        pendingUstxFile = file;
+        pendingUstxName = "utautts_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".ustx";
+        progress.setVisibility(View.GONE);
+        setStatus(getString(R.string.export_ustx_ready));
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, pendingUstxName);
+        try {
+            startActivityForResult(intent, REQUEST_EXPORT_USTX);
+        } catch (ActivityNotFoundException error) {
+            exporting = false;
+            sendButton.setEnabled(!banks.isEmpty());
+            setStatus(getString(R.string.export_ustx_failed, messageOf(error)));
+        }
+    }
+
+    private void writeUstx(Uri target) {
+        final File source = pendingUstxFile;
+        if (source == null || !source.isFile()) {
+            exporting = false;
+            sendButton.setEnabled(!banks.isEmpty());
+            setStatus(getString(R.string.export_ustx_failed, "export file is missing"));
+            return;
+        }
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                InputStream in = null;
+                OutputStream stream = null;
+                try {
+                    stream = getContentResolver().openOutputStream(target);
+                    if (stream == null) {
+                        throw new IOException("cannot open output");
+                    }
+                    in = new FileInputStream(source);
+                    byte[] buffer = new byte[1 << 16];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        stream.write(buffer, 0, read);
+                    }
+                    stream.flush();
+                    //noinspection ResultOfMethodCallIgnored
+                    source.delete();
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            exporting = false;
+                            pendingUstxFile = null;
+                            sendButton.setEnabled(!banks.isEmpty());
+                            Toast.makeText(ChatActivity.this,
+                                    getString(R.string.export_ustx_done, pendingUstxName),
+                                    Toast.LENGTH_LONG).show();
+                            setStatus(getString(R.string.status_ready_voicebank, banks.size()));
+                        }
+                    });
+                } catch (Throwable error) {
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            exporting = false;
+                            progress.setVisibility(View.GONE);
+                            sendButton.setEnabled(!banks.isEmpty());
+                            setStatus(getString(R.string.export_ustx_failed, messageOf(error)));
+                        }
+                    });
+                } finally {
+                    closeQuietly(in);
+                    closeQuietly(stream);
+                }
+            }
+        });
     }
 
     private void onExportReady(File file) {
@@ -1307,6 +1578,22 @@ public class ChatActivity extends AppCompatActivity {
         updatePortrait();
     }
 
+    /** 从第一张卡片开始连续合成 / 播放全部对话。 */
+    private void playAllCards() {
+        if (cards.isEmpty()) {
+            Toast.makeText(this, R.string.export_audio_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        stopConversation();
+        for (Card card : cards) {
+            if (card.text != null && !card.text.trim().isEmpty()) {
+                queue.add(card);
+            }
+        }
+        sendButton.setEnabled(false);
+        startNext();
+    }
+
     private void clearConversation() {
         stopConversation();
         cards.clear();
@@ -1345,6 +1632,37 @@ public class ChatActivity extends AppCompatActivity {
             return PLANS[3];
         }
         return PLANS[1];
+    }
+
+    /**
+     * 对特殊语言计划做请求预处理：
+     * - en-ja：调用引擎 en-arpasing 得到 ARPAbet，再转假名，改用 ja-kana；
+     * - ja-zh / zh-cvvc：日语声库唱中文时关闭自动语调，避免韵律模型把中文
+     *   四声预测成明显错误的高低声调（比继续套日语 pitch 更稳定）。
+     */
+    private String[] prepareRequest(JSONObject request, String text, String[] plan) throws JSONException {
+        if (plan != null && "en-ja".equals(plan[1])) {
+            try {
+                JSONObject analyze = new JSONObject();
+                analyze.put("text", text);
+                analyze.put("language", "en");
+                analyze.put("phonemizer", "en-arpasing");
+                JSONObject result = callOk("analyze", analyze.toString()).getJSONObject("result");
+                String kana = EnglishToJapanese.fromArpabet(result.optString("reading", ""));
+                if (!kana.isEmpty()) {
+                    request.put("reading", kana);
+                    request.put("apply_pitch", false);
+                    return new String[]{"ja", "ja-kana"};
+                }
+            } catch (Throwable ignored) {
+                // 英文 G2P 不可用时退回普通英文合成，至少不把英文硬塞进假名
+                return plan;
+            }
+        }
+        if (plan != null && ("ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1]))) {
+            request.put("apply_pitch", false);
+        }
+        return plan;
     }
 
     private String currentModelId() {
@@ -1585,7 +1903,8 @@ public class ChatActivity extends AppCompatActivity {
                 getString(R.string.synth_lang_ja),
                 getString(R.string.synth_lang_zhja),
                 getString(R.string.synth_lang_en),
-                getString(R.string.synth_lang_zh)
+                getString(R.string.synth_lang_zh),
+                getString(R.string.synth_lang_enja)
         };
     }
 
@@ -1727,38 +2046,35 @@ public class ChatActivity extends AppCompatActivity {
             setStatus(getString(R.string.status_not_ready));
             return;
         }
+        VoicebankEncodingDialog.show(this, uri, new VoicebankEncodingDialog.Callback() {
+            @Override
+            public void onChosen(VoicebankInstaller.Encoding fileName,
+                                 VoicebankInstaller.Encoding text) {
+                installZipWithEncoding(uri, fileName, text);
+            }
+        });
+    }
+
+    /** ZIP 已在 Java 侧解压：这样可以按用户选择解码文件名与包内文本。 */
+    private void installZipWithEncoding(final Uri uri,
+                                        final VoicebankInstaller.Encoding fileName,
+                                        final VoicebankInstaller.Encoding text) {
         showImportProgress();
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                String display = VoicebankInstaller.displayName(ChatActivity.this, uri);
-                File imports = new File(getCacheDir(), "imports");
-                if (!imports.isDirectory() && !imports.mkdirs()) {
-                    failImport(new IOException("cannot create " + imports));
-                    return;
-                }
-                File cache = new File(imports, VoicebankInstaller.baseName(display) + ".zip");
                 try {
-                    VoicebankInstaller.copyToCache(ChatActivity.this, uri, cache,
+                    String installed = VoicebankInstaller.installArchive(
+                            ChatActivity.this, uri, voiceDir, fileName, text,
                             new VoicebankInstaller.Progress() {
                                 @Override
                                 public void onProgress(int percent, String label) {
                                     updateImportProgress(percent, label);
                                 }
                             });
-                    JSONObject request = new JSONObject();
-                    request.put("zip_path", cache.getAbsolutePath());
-                    JSONObject result = callOk("installVoicebank", request.toString()).getJSONObject("result");
-                    String installed = result.optString("installed", "");
-                    if (!installed.isEmpty()) {
-                        VoicebankInstaller.postProcess(new File(voiceDir, installed));
-                    }
                     refreshAfterImport(installed);
                 } catch (Throwable error) {
                     failImport(error);
-                } finally {
-                    //noinspection ResultOfMethodCallIgnored
-                    cache.delete();
                 }
             }
         });
@@ -1891,6 +2207,18 @@ public class ChatActivity extends AppCompatActivity {
                 writeExport(data.getData());
             } else {
                 cancelExport();
+            }
+            return;
+        }
+        if (requestCode == REQUEST_EXPORT_USTX) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                writeUstx(data.getData());
+            } else {
+                pendingUstxFile = null;
+                exporting = false;
+                sendButton.setEnabled(!banks.isEmpty());
+                progress.setVisibility(View.GONE);
+                setStatus(getString(R.string.status_ready_voicebank, banks.size()));
             }
             return;
         }

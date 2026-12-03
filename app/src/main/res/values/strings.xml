@@ -192,4 +192,11 @@ Edits are stored with this sentence only.</string>
     <string name="card_menu_edit">Edit sentence</string>
     <string name="chat_edited_in_editor">Edited · tap Read</string>
     <string name="editor_failed">Failed: %1$s</string>
+    <string name="synth_lang_enja">English → Japanese (ENtoJA)</string>
+    <string name="action_play_all">Play all continuously</string>
+    <string name="export_ustx_empty">There are no messages to export.</string>
+    <string name="export_ustx_progress">Preparing USTX %1$d/%2$d…</string>
+    <string name="export_ustx_ready">USTX is ready. Choose where to save it.</string>
+    <string name="export_ustx_done">Exported: %1$s</string>
+    <string name="export_ustx_failed">USTX export failed: %1$s</string>
 </resources>

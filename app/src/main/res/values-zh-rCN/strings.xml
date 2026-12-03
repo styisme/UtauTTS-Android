@@ -192,4 +192,11 @@
     <string name="card_menu_edit">编辑句子</string>
     <string name="chat_edited_in_editor">已编辑 · 点朗读</string>
     <string name="editor_failed">失败：%1$s</string>
+    <string name="synth_lang_enja">英语 → 日语（ENtoJA）</string>
+    <string name="action_play_all">连续播放</string>
+    <string name="export_ustx_empty">没有可导出的对话。</string>
+    <string name="export_ustx_progress">正在准备 USTX %1$d/%2$d…</string>
+    <string name="export_ustx_ready">USTX 已生成，请选择保存位置。</string>
+    <string name="export_ustx_done">已导出：%1$s</string>
+    <string name="export_ustx_failed">USTX 导出失败：%1$s</string>
 </resources>

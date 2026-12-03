@@ -192,4 +192,11 @@
     <string name="card_menu_edit">文を編集</string>
     <string name="chat_edited_in_editor">編集済み · 朗読を押す</string>
     <string name="editor_failed">失敗：%1$s</string>
+    <string name="synth_lang_enja">英語 → 日本語（ENtoJA）</string>
+    <string name="action_play_all">連続再生</string>
+    <string name="export_ustx_empty">エクスポートするメッセージがありません。</string>
+    <string name="export_ustx_progress">USTX を準備中 %1$d/%2$d…</string>
+    <string name="export_ustx_ready">USTX の準備ができました。保存先を選択してください。</string>
+    <string name="export_ustx_done">エクスポートしました：%1$s</string>
+    <string name="export_ustx_failed">USTX のエクスポートに失敗しました：%1$s</string>
 </resources>
