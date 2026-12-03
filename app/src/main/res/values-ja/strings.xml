@@ -110,7 +110,7 @@
     <string name="chat_send">送信</string>
     <string name="chat_stop">停止</string>
     <string name="chat_portrait">声庫の立ち絵</string>
-    <string name="chat_empty">文章を送ると、文ごとに自動で改行・分割して順番に歌います。</string>
+    <string name="chat_empty">文章を送信すると編集可能なカードになります。カードごとに声庫を選び、再生・並び替え・削除ができます。</string>
     <string name="chat_synth">合成中…</string>
     <string name="chat_speaking">再生中…</string>
     <string name="chat_replay">タップで再生</string>
@@ -129,4 +129,17 @@
     <string name="settings_auto_scroll_desc">オフにすると、後の文を合成している間も読み位置が動きません。</string>
     <string name="settings_portrait_highlight">読み上げ時に立ち絵を明るく</string>
     <string name="settings_portrait_highlight_desc">オフにすると背景立ち絵は待機時の透明度のままです。</string>
+
+    <string name="card_more">その他の操作</string>
+    <string name="card_text_hint">メッセージ本文</string>
+    <string name="card_play">再生</string>
+    <string name="card_waiting">未再生</string>
+    <string name="card_edited">編集済み。再生で再合成</string>
+    <string name="card_busy">再生を停止してから並び替えてください</string>
+    <string name="card_replay">このカードを再再生</string>
+    <string name="card_move_up">上へ</string>
+    <string name="card_move_down">下へ</string>
+    <string name="card_delete">削除</string>
+    <string name="card_progress_synth">%1$d/%2$d 合成中…</string>
+    <string name="card_progress_speak">%1$d/%2$d 再生中…</string>
 </resources>

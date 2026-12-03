@@ -110,7 +110,7 @@
     <string name="chat_send">发送</string>
     <string name="chat_stop">停止</string>
     <string name="chat_portrait">声库立绘</string>
-    <string name="chat_empty">发送一段文字，会自动断句、每句换行，并按顺序逐句演唱。</string>
+    <string name="chat_empty">输入一段话发送后，会生成一张可编辑卡片；每张卡片可单独选声库、朗读、上移下移或删除。</string>
     <string name="chat_synth">合成中…</string>
     <string name="chat_speaking">朗读中…</string>
     <string name="chat_replay">点击重播</string>
@@ -129,4 +129,17 @@
     <string name="settings_auto_scroll_desc">关闭后合成后续句子时不会把你正在读的位置滚走。</string>
     <string name="settings_portrait_highlight">朗读时提亮立绘</string>
     <string name="settings_portrait_highlight_desc">关闭后背景立绘始终保持待机透明度。</string>
+
+    <string name="card_more">更多操作</string>
+    <string name="card_text_hint">消息正文</string>
+    <string name="card_play">朗读</string>
+    <string name="card_waiting">待朗读</string>
+    <string name="card_edited">已修改，点朗读重读</string>
+    <string name="card_busy">请先停止朗读再调整顺序</string>
+    <string name="card_replay">重新朗读</string>
+    <string name="card_move_up">上移</string>
+    <string name="card_move_down">下移</string>
+    <string name="card_delete">删除</string>
+    <string name="card_progress_synth">%1$d/%2$d 合成中…</string>
+    <string name="card_progress_speak">%1$d/%2$d 朗读中…</string>
 </resources>

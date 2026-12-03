@@ -110,7 +110,7 @@
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_portrait">Voicebank character art</string>
-    <string name="chat_empty">Send a message: every sentence is split onto its own line and sung in order.</string>
+    <string name="chat_empty">Send a paragraph: it becomes an editable card with its own voicebank. Use Play on the card to synthesize and read it.</string>
     <string name="chat_synth">Synthesizing…</string>
     <string name="chat_speaking">Speaking…</string>
     <string name="chat_replay">Tap to replay</string>
@@ -129,4 +129,17 @@
     <string name="settings_auto_scroll_desc">Turn off to keep your reading position while later sentences are synthesized.</string>
     <string name="settings_portrait_highlight">Highlight portrait while speaking</string>
     <string name="settings_portrait_highlight_desc">Turn off to keep the background art at idle opacity.</string>
+
+    <string name="card_more">More actions</string>
+    <string name="card_text_hint">Message text</string>
+    <string name="card_play">Play</string>
+    <string name="card_waiting">Waiting</string>
+    <string name="card_edited">Edited, play to re-synthesize</string>
+    <string name="card_busy">Stop playback before reordering cards</string>
+    <string name="card_replay">Replay this card</string>
+    <string name="card_move_up">Move up</string>
+    <string name="card_move_down">Move down</string>
+    <string name="card_delete">Delete</string>
+    <string name="card_progress_synth">%1$d/%2$d synthesizing…</string>
+    <string name="card_progress_speak">%1$d/%2$d speaking…</string>
 </resources>

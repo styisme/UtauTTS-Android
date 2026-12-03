@@ -19,8 +19,10 @@ import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -93,7 +95,8 @@ public class ChatActivity extends AppCompatActivity {
     private final List<JSONObject> banks = new ArrayList<>();
     private final List<JSONObject> models = new ArrayList<>();
     /** 待朗读队列；每项对应界面上的一个朗读气泡。 */
-    private final List<Line> queue = new ArrayList<>();
+    private final List<Card> queue = new ArrayList<>();
+    private final List<Card> cards = new ArrayList<>();
 
     private Engine engine;
     private File dataDir;
@@ -106,13 +109,15 @@ public class ChatActivity extends AppCompatActivity {
     private int selectedBank = 0;
     private int selectedPlan = 0;
     private int selectedModel = 0;
-    private int lineSequence = 0;
+    private int cardSequence = 0;
     private boolean running = false;
     /** onPause 后合成结果仍会回到主线程，此时不应再起播。 */
     private boolean paused = false;
-    private Line current;
+    private Card current;
     /** 立绘缓存：对话里可能有多条消息属于不同声库，切换时不能每次重新解码大图。 */
     private final Map<Integer, PortraitEntry> portraits = new LinkedHashMap<>();
+    /** 卡片头像用的小图（按声库下标缓存，避免每次切声库都解码大图）。 */
+    private final Map<Integer, Bitmap> avatars = new LinkedHashMap<>();
     private int portraitShown = -1;
     /** 立绘待机 / 朗读时的透明度，来自 character.yaml 的 portrait_opacity。 */
     private float portraitIdleAlpha = 0.35f;
@@ -133,28 +138,46 @@ public class ChatActivity extends AppCompatActivity {
     private MaterialButton stopButton;
     private AlertDialog importDialog;
 
-    /** 一个朗读气泡：一句话、它的读音、合成出来的 wav。 */
-    private static final class Line {
+    /**
+     * 原版 EditorContent 里的一张 utterance 卡片：
+     * 头像、可编辑正文、这张卡片自己的声库，以及逐句合成/朗读所需的状态。
+     */
+    private static final class Card {
         final int id;
-        final String text;
-        final String bankId;
-        final String bankName;
-        final int bankIndex;
+        String text;
+        String bankId;
+        String bankName;
+        int bankIndex;
         final View root;
-        final TextView reading;
-        final TextView state;
-        File wav;
+        final TextInputEditText body;
+        final TextView status;
+        final ImageView avatar;
+        final MaterialAutoCompleteTextView bankInput;
+        final MaterialButton play;
+        final ImageButton menu;
+        final List<String> sentences = new ArrayList<>();
+        int sentenceIndex;
+        File currentWav;
+        boolean dirty;
+        boolean syncing;
+        /** 编辑正文/切换声库时自增，旧合成结果回来时据此丢弃。 */
+        int revision;
 
-        Line(int id, String text, String bankId, String bankName, int bankIndex,
-             View root, TextView reading, TextView state) {
+        Card(int id, String text, String bankId, String bankName, int bankIndex,
+             View root, TextInputEditText body, TextView status, ImageView avatar,
+             MaterialAutoCompleteTextView bankInput, MaterialButton play, ImageButton menu) {
             this.id = id;
             this.text = text;
             this.bankId = bankId;
             this.bankName = bankName;
             this.bankIndex = bankIndex;
             this.root = root;
-            this.reading = reading;
-            this.state = state;
+            this.body = body;
+            this.status = status;
+            this.avatar = avatar;
+            this.bankInput = bankInput;
+            this.play = play;
+            this.menu = menu;
         }
     }
 
@@ -431,7 +454,7 @@ public class ChatActivity extends AppCompatActivity {
             setStatus(getString(R.string.status_not_ready));
             return;
         }
-        // 本条消息使用的声库在此刻锁定；之后顶部切换声库也不会影响已排队的句子
+        // 新消息使用的声库：顶部下拉决定，之后这张卡片可以在卡片头里单独换
         int bankIndex = Math.max(0, Math.min(selectedBank, banks.size() - 1));
         JSONObject bank = banks.get(bankIndex);
         String bankId = bank.optString("id");
@@ -443,61 +466,209 @@ public class ChatActivity extends AppCompatActivity {
 
         chatField.setError(null);
         chatInput.setText("");
-        if (chatContainer.getChildCount() == 1) {
-            // 只剩开头的提示语时清掉，保持对话干净
+        if (cards.isEmpty()) {
             chatContainer.removeAllViews();
         }
-
-        addUserBubble(raw, bankName);
-        List<String> sentences = SentenceSplitter.split(raw);
-        for (String sentence : sentences) {
-            Line line = addBotBubble(sentence, bankId, bankName, bankIndex);
-            queue.add(line);
+        Card card = addCard(raw, bankIndex);
+        if (card == null) {
+            return;
         }
+        queue.add(card);
         scrollToBottom();
         startNext();
     }
 
-    private void addUserBubble(String text, String bankName) {
-        View bubble = getLayoutInflater().inflate(R.layout.item_chat_user, chatContainer, false);
-        TextView body = bubble.findViewById(R.id.bubble_text);
-        TextView label = bubble.findViewById(R.id.bubble_bank);
-        body.setText(text);
-        // 气泡底部标注本条消息锁定的声库：之后顶部再切声库，这一段的归属仍然清楚
-        label.setText(bankName);
-        body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.gravity = Gravity.END;
-        params.bottomMargin = dp(6);
-        chatContainer.addView(bubble, params);
-    }
+    /** 创建一张原版风格的 utterance 卡片，正文可编辑、声库可单独切换。 */
+    private Card addCard(String text, int bankIndex) {
+        if (bankIndex < 0 || bankIndex >= banks.size()) {
+            return null;
+        }
+        JSONObject bank = banks.get(bankIndex);
+        String bankId = bank.optString("id");
+        String bankName = bank.optString("name", bankId);
 
-    private Line addBotBubble(String text, String bankId, String bankName, int bankIndex) {
-        View root = getLayoutInflater().inflate(R.layout.item_chat_bot, chatContainer, false);
-        TextView bankLabel = root.findViewById(R.id.bubble_bank);
-        TextView body = root.findViewById(R.id.bubble_text);
-        TextView reading = root.findViewById(R.id.bubble_reading);
-        TextView state = root.findViewById(R.id.bubble_state);
-        bankLabel.setText(bankName);
-        body.setText(text);
-        root.setMinimumWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.55));
-        state.setText(R.string.chat_synth);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.gravity = Gravity.START;
-        params.bottomMargin = dp(6);
-        chatContainer.addView(root, params);
+        View root = getLayoutInflater().inflate(R.layout.item_chat_card, chatContainer, false);
+        TextInputEditText body = root.findViewById(R.id.card_text);
+        TextView status = root.findViewById(R.id.card_status);
+        ImageView avatar = root.findViewById(R.id.card_avatar);
+        MaterialAutoCompleteTextView bankInput = root.findViewById(R.id.card_bank_input);
+        MaterialButton play = root.findViewById(R.id.card_play);
+        ImageButton menu = root.findViewById(R.id.card_menu);
 
-        final Line line = new Line(++lineSequence, text, bankId, bankName, bankIndex,
-                root, reading, state);
-        root.setOnClickListener(new View.OnClickListener() {
+        final Card card = new Card(++cardSequence, text, bankId, bankName, bankIndex,
+                root, body, status, avatar, bankInput, play, menu);
+
+        // 先设文本再加监听，避免初始化本身被当成“用户修改”
+        body.setText(text);
+        status.setText(R.string.card_waiting);
+
+        List<String> names = new ArrayList<>();
+        for (JSONObject item : banks) {
+            names.add(item.optString("name", item.optString("id")));
+        }
+        bankInput.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, names));
+        bankInput.setText(bankName, false);
+        bankInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
             @Override
-            public void onClick(View view) {
-                replay(line);
+            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= banks.size()) {
+                    return;
+                }
+                JSONObject selected = banks.get(position);
+                card.bankIndex = position;
+                card.bankId = selected.optString("id");
+                card.bankName = selected.optString("name", card.bankId);
+                card.revision++;
+                card.dirty = true;
+                applyCardAvatar(card);
+                if (!card.syncing) {
+                    card.status.setText(R.string.card_edited);
+                }
             }
         });
-        return line;
+
+        body.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable editable) {
+                String value = editable == null ? "" : editable.toString();
+                if (value.equals(card.text)) {
+                    return;
+                }
+                card.text = value;
+                card.revision++;
+                card.dirty = true;
+                if (!card.syncing) {
+                    card.status.setText(value.trim().isEmpty()
+                            ? R.string.card_waiting : R.string.card_edited);
+                }
+            }
+        });
+
+        play.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                replayCard(card);
+            }
+        });
+        menu.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showCardMenu(card);
+            }
+        });
+
+        cards.add(card);
+        chatContainer.addView(root);
+        applyCardAvatar(card);
+        return card;
+    }
+
+    private void applyCardAvatar(Card card) {
+        Bitmap bitmap = avatars.get(card.bankIndex);
+        if (bitmap == null && card.bankIndex >= 0 && card.bankIndex < banks.size()) {
+            PortraitConfig config = PortraitConfig.load(bankDirectory(banks.get(card.bankIndex)));
+            if (config.image != null) {
+                bitmap = decodeSampled(config.image, dp(96));
+                if (bitmap != null) {
+                    avatars.put(card.bankIndex, bitmap);
+                }
+            }
+        }
+        if (bitmap == null) {
+            card.avatar.setImageResource(R.drawable.ic_person);
+        } else {
+            card.avatar.setImageBitmap(bitmap);
+        }
+    }
+
+    /** 卡片右上角的二级菜单：重读 / 上移 / 下移 / 删除。 */
+    private void showCardMenu(final Card card) {
+        PopupMenu popup = new PopupMenu(this, card.menu);
+        popup.getMenu().add(0, 1, 1, R.string.card_replay);
+        popup.getMenu().add(0, 2, 2, R.string.card_move_up);
+        popup.getMenu().add(0, 3, 3, R.string.card_move_down);
+        popup.getMenu().add(0, 4, 4, R.string.card_delete);
+        popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(android.view.MenuItem item) {
+                switch (item.getItemId()) {
+                    case 1:
+                        replayCard(card);
+                        return true;
+                    case 2:
+                        moveCard(card, -1);
+                        return true;
+                    case 3:
+                        moveCard(card, 1);
+                        return true;
+                    case 4:
+                        deleteCard(card);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+        popup.show();
+    }
+
+    private void moveCard(Card card, int delta) {
+        if (running) {
+            Toast.makeText(this, R.string.card_busy, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int from = cards.indexOf(card);
+        int to = from + delta;
+        if (from < 0 || to < 0 || to >= cards.size()) {
+            return;
+        }
+        cards.remove(from);
+        cards.add(to, card);
+        // 视图顺序与数据顺序保持一致
+        for (Card item : cards) {
+            chatContainer.removeView(item.root);
+        }
+        for (Card item : cards) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = dp(8);
+            chatContainer.addView(item.root, params);
+        }
+        scrollToBottom();
+    }
+
+    private void deleteCard(Card card) {
+        int index = cards.indexOf(card);
+        if (index < 0) {
+            return;
+        }
+        cards.remove(index);
+        queue.remove(card);
+        chatContainer.removeView(card.root);
+        if (card == current) {
+            card.revision++;
+            releasePlayer();
+            current = null;
+            running = false;
+            if (queue.isEmpty()) {
+                finishConversation();
+            } else {
+                startNext();
+            }
+        }
+        if (cards.isEmpty()) {
+            chatContainer.removeAllViews();
+            showIntro();
+        }
     }
 
     private void startNext() {
@@ -505,106 +676,158 @@ public class ChatActivity extends AppCompatActivity {
             finishConversation();
             return;
         }
-        Line line = queue.remove(0);
-        current = line;
+        Card card = queue.remove(0);
+        beginCard(card);
+    }
+
+    /** 从第一句开始重新合成一张卡片。 */
+    private void beginCard(final Card card) {
+        if (card.text == null || card.text.trim().isEmpty()) {
+            startNext();
+            return;
+        }
+        current = card;
         running = true;
         sendButton.setEnabled(false);
         stopButton.setVisibility(View.VISIBLE);
         progress.setVisibility(View.VISIBLE);
-        line.state.setText(R.string.chat_synth);
+        card.sentences.clear();
+        card.sentences.addAll(SentenceSplitter.split(card.text));
+        card.sentenceIndex = 0;
+        card.syncing = true;
+        card.dirty = false;
+        card.status.setText(R.string.chat_synth);
+        setPortraitSpeaking(false);
         scrollToBottom();
+        synthesizeNext(card);
+    }
 
+    /** 逐句合成，保持原来的自动断句；卡片本身仍是一整段。 */
+    private void synthesizeNext(final Card card) {
+        if (!running || current != card) {
+            return;
+        }
+        if (card.sentenceIndex >= card.sentences.size()) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (current == card) {
+                        finishCard(card);
+                    }
+                }
+            });
+            return;
+        }
+        final String sentence = card.sentences.get(card.sentenceIndex);
+        final int sentenceIndex = card.sentenceIndex;
+        final int revision = card.revision;
+        card.status.setText(getString(R.string.card_progress_synth,
+                sentenceIndex + 1, card.sentences.size()));
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                synthesizeLine(line);
+                try {
+                    File output = new File(chatAudioDir, "card_" + card.id + "_" + sentenceIndex + ".wav");
+                    JSONObject request = new JSONObject();
+                    String[] plan = currentPlan(sentence);
+                    request.put("text", sentence);
+                    request.put("language", plan[0]);
+                    request.put("phonemizer", plan[1]);
+                    request.put("voicebank_id", card.bankId);
+                    request.put("method", "waveform-synthesis");
+                    request.put("output_path", output.getAbsolutePath());
+                    request.put("settings", settings.toJson());
+                    String modelId = currentModelId();
+                    if (modelId != null) {
+                        request.put("model_id", modelId);
+                    }
+                    final JSONObject result = callOk("synthesize", request.toString())
+                            .getJSONObject("result");
+                    final String path = result.optString("output_path", output.getAbsolutePath());
+                    final File wav = new File(path);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (current != card || revision != card.revision) {
+                                if (current == card) {
+                                    // 卡片在合成期间被编辑或换了声库：丢弃结果，等用户重新点朗读
+                                    card.syncing = false;
+                                    card.dirty = true;
+                                    card.status.setText(R.string.card_edited);
+                                    current = null;
+                                    startNext();
+                                }
+                                return;
+                            }
+                            card.currentWav = wav;
+                            if (paused) {
+                                card.syncing = false;
+                                card.status.setText(R.string.card_play);
+                                current = null;
+                                startNext();
+                                return;
+                            }
+                            playSegment(card, wav);
+                        }
+                    });
+                } catch (Throwable error) {
+                    final String message = messageOf(error);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (current != card) {
+                                return;
+                            }
+                            card.syncing = false;
+                            card.status.setText(getString(R.string.chat_failed, message));
+                            current = null;
+                            startNext();
+                        }
+                    });
+                }
             }
         });
     }
 
-    private void synthesizeLine(final Line line) {
-        try {
-            File output = new File(chatAudioDir, "line_" + line.id + ".wav");
-            JSONObject request = new JSONObject();
-            String[] plan = currentPlan(line.text);
-            request.put("text", line.text);
-            request.put("language", plan[0]);
-            request.put("phonemizer", plan[1]);
-            request.put("voicebank_id", line.bankId);
-            request.put("method", "waveform-synthesis");
-            request.put("output_path", output.getAbsolutePath());
-            request.put("settings", settings.toJson());
-            String modelId = currentModelId();
-            if (modelId != null) {
-                request.put("model_id", modelId);
-            }
-            final JSONObject result = callOk("synthesize", request.toString()).getJSONObject("result");
-            final String reading = result.optString("reading", "");
-            final String path = result.optString("output_path", output.getAbsolutePath());
-            line.wav = new File(path);
-            main.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (!reading.isEmpty()) {
-                        line.reading.setText(getString(R.string.result_reading) + ": " + reading);
-                        line.reading.setVisibility(View.VISIBLE);
-                    }
-                    scrollToBottom();
-                    if (paused) {
-                        // 界面已经离开前台：只保留音频与气泡，等用户回来后点气泡重播
-                        line.state.setText(R.string.chat_replay);
-                        current = null;
-                        startNext();
-                        return;
-                    }
-                    playCurrent(line);
-                }
-            });
-        } catch (Throwable error) {
-            final String message = messageOf(error);
-            main.post(new Runnable() {
-                @Override
-                public void run() {
-                    line.state.setText(getString(R.string.chat_failed, message));
-                    current = null;
-                    startNext();
-                }
-            });
+    private void playSegment(final Card card, File wav) {
+        if (!running || current != card) {
+            return;
         }
-    }
-
-    private void playCurrent(final Line line) {
-        if (line.wav == null || !line.wav.isFile()) {
-            line.state.setText(getString(R.string.chat_failed, "no audio"));
-            finishLine(line, false);
+        if (wav == null || !wav.isFile()) {
+            card.status.setText(getString(R.string.chat_failed, "no audio"));
+            finishCard(card);
             return;
         }
         try {
-            // 先切到这句所属声库的立绘，再出声
-            showPortrait(line.bankIndex);
+            showPortrait(card.bankIndex);
             releasePlayer();
             player = new MediaPlayer();
-            player.setDataSource(line.wav.getAbsolutePath());
+            player.setDataSource(wav.getAbsolutePath());
             player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer mediaPlayer) {
-                    finishLine(line, true);
+                    if (current != card) {
+                        return;
+                    }
+                    card.sentenceIndex++;
+                    synthesizeNext(card);
                 }
             });
             player.prepare();
             player.start();
-            line.state.setText(R.string.chat_speaking);
+            card.status.setText(getString(R.string.card_progress_speak,
+                    card.sentenceIndex + 1, card.sentences.size()));
             setPortraitSpeaking(true);
         } catch (Exception error) {
-            line.state.setText(getString(R.string.chat_failed, messageOf(error)));
-            finishLine(line, false);
+            card.status.setText(getString(R.string.chat_failed, messageOf(error)));
+            finishCard(card);
         }
     }
 
-    private void finishLine(Line line, boolean spoken) {
-        if (spoken) {
-            line.state.setText(R.string.chat_replay);
-        }
+    private void finishCard(Card card) {
+        card.syncing = false;
+        card.dirty = false;
+        card.status.setText(R.string.card_play);
         setPortraitSpeaking(false);
         current = null;
         startNext();
@@ -622,24 +845,22 @@ public class ChatActivity extends AppCompatActivity {
         setStatus(getString(R.string.status_ready_voicebank, banks.size()));
     }
 
-    /** 点击气泡：停掉当前队列，单独重播这一句。 */
-    private void replay(Line line) {
-        if (line.wav == null || !line.wav.isFile()) {
+    /** 点卡片上的朗读，或卡片菜单里的重读：停掉队列，只重读这一张。 */
+    private void replayCard(final Card card) {
+        if (card.text == null || card.text.trim().isEmpty()) {
             return;
         }
         stopConversation();
-        current = line;
-        running = true;
-        sendButton.setEnabled(false);
-        stopButton.setVisibility(View.VISIBLE);
-        playCurrent(line);
+        beginCard(card);
     }
 
     private void stopConversation() {
         queue.clear();
         releasePlayer();
-        if (current != null && current.wav != null) {
-            current.state.setText(R.string.chat_replay);
+        if (current != null) {
+            current.revision++;
+            current.syncing = false;
+            current.status.setText(R.string.card_play);
         }
         current = null;
         running = false;
@@ -652,8 +873,9 @@ public class ChatActivity extends AppCompatActivity {
 
     private void clearConversation() {
         stopConversation();
+        cards.clear();
         chatContainer.removeAllViews();
-        lineSequence = 0;
+        cardSequence = 0;
         deleteRecursively(chatAudioDir);
         //noinspection ResultOfMethodCallIgnored
         chatAudioDir.mkdirs();
@@ -1327,6 +1549,12 @@ public class ChatActivity extends AppCompatActivity {
             }
         }
         portraits.clear();
+        for (Bitmap bitmap : avatars.values()) {
+            if (bitmap != null && !bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
+        }
+        avatars.clear();
         final Engine closing = engine;
         engine = null;
         worker.execute(new Runnable() {
