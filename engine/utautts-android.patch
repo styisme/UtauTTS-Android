@@ -1615,3 +1615,228 @@ index 0000000..c15768e
 +		t.Fatal("HasHan failed")
 +	}
 +}
+diff --git a/internal/tts/language_pitch_zh_en.go b/internal/tts/language_pitch_zh_en.go
+new file mode 100644
+index 0000000..688371b
+--- /dev/null
++++ b/internal/tts/language_pitch_zh_en.go
+@@ -0,0 +1,167 @@
++package tts
++
++import (
++	"math"
++
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/prosody"
++	"github.com/yh2237/UtauTTS/internal/render"
++)
++
++// 中国語と英語には専用の韻律モデルを同梱していないため、G2P が返す
++// 声調（Tone）と語彙ストレス（Stress）から決定的な自動輪郭を作る。
++// 日本語の frame-intonation モデルを他言語へ流用するより、
++// 声調・強勢の情報を直接反映する方が破綻が少ない。
++
++type chineseProfile struct{}
++
++func (chineseProfile) Language() string { return linguistics.LanguageChinese }
++
++func (chineseProfile) ApplySpeechProfile(*Config) {}
++
++func (chineseProfile) SupportsStretchAdapt() bool { return false }
++
++func (chineseProfile) PhoneTiming(Config, []linguistics.Mora, bool) ([][]float64, string) {
++	return nil, ""
++}
++
++func (chineseProfile) Predict([]linguistics.Mora) []prosody.Prediction { return nil }
++
++func (chineseProfile) AdjustPredictions(_ Config, _ *prosody.Model, _ []linguistics.Mora, predictions []prosody.Prediction, _ []prosody.FeatureFrame) []prosody.Prediction {
++	return predictions
++}
++
++func (chineseProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++	if !cfg.ApplyPitch {
++		return nil, false
++	}
++	return moraPitchCurve(cfg, morae, timings, durationMS, chineseToneTarget), true
++}
++
++func (chineseProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
++	if !cfg.BoundaryTone {
++		return curve
++	}
++	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
++}
++
++type englishProfile struct{}
++
++func (englishProfile) Language() string { return linguistics.LanguageEnglish }
++
++func (englishProfile) ApplySpeechProfile(*Config) {}
++
++func (englishProfile) SupportsStretchAdapt() bool { return false }
++
++func (englishProfile) PhoneTiming(Config, []linguistics.Mora, bool) ([][]float64, string) {
++	return nil, ""
++}
++
++func (englishProfile) Predict([]linguistics.Mora) []prosody.Prediction { return nil }
++
++func (englishProfile) AdjustPredictions(_ Config, _ *prosody.Model, _ []linguistics.Mora, predictions []prosody.Prediction, _ []prosody.FeatureFrame) []prosody.Prediction {
++	return predictions
++}
++
++func (englishProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++	if !cfg.ApplyPitch {
++		return nil, false
++	}
++	return moraPitchCurve(cfg, morae, timings, durationMS, englishStressTarget), true
++}
++
++func (englishProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
++	if !cfg.BoundaryTone {
++		return curve
++	}
++	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
++}
++
++// moraPitchCurveはモーラごとの目標値を10msフレームへ展開する。
++// target は (モーラ, モーラ内の0..1位置) を返す。
++func moraPitchCurve(cfg Config, morae []linguistics.Mora, timings []prosody.MoraTiming,
++	durationMS float64, target func(linguistics.Mora, float64) float64) *render.PitchCurve {
++	if len(morae) == 0 || len(timings) == 0 || durationMS <= 0 {
++		return nil
++	}
++	frames := int(math.Ceil(durationMS/10)) + 1
++	if frames < 2 {
++		return nil
++	}
++	cents := make([]float64, frames)
++	filled := make([]bool, frames)
++	scale := math.Min(cfg.IntonationStrength, 4.0) / 4.0
++	if scale <= 0 {
++		return nil
++	}
++	for index, mora := range morae {
++		if index >= len(timings) {
++			break
++		}
++		timing := timings[index]
++		if timing.DurationMS <= 0 {
++			continue
++		}
++		start := int(math.Round(timing.StartMS / 10))
++		end := int(math.Round((timing.StartMS + timing.DurationMS) / 10))
++		if end <= start {
++			continue
++		}
++		for frame := start; frame < end && frame < frames; frame++ {
++			if frame < 0 {
++				continue
++			}
++			progress := float64(frame-start) / float64(end-start)
++			value := 0.0
++			if !mora.Pause {
++				// 文全体の緩やかな下降。疑問文の末尾上昇は ApplyBoundaryTone が担当する。
++				value = target(mora, progress) - 35.0*(timing.StartMS/math.Max(durationMS, 1))
++			}
++			cents[frame] = value * scale
++			filled[frame] = true
++		}
++	}
++	// 末尾の release 区間は最後の音を保持し、段差で切れないようにする。
++	for frame := range cents {
++		if !filled[frame] && frame > 0 {
++			cents[frame] = cents[frame-1]
++		}
++	}
++	return &render.PitchCurve{FrameMS: 10, Cents: cents}
++}
++
++// 中国語の四声。相対セントで、1声=高平、2声=上昇、3声=低降升、4声=下降、軽声=弱い下降。
++func chineseToneTarget(mora linguistics.Mora, progress float64) float64 {
++	switch mora.Tone {
++	case 1:
++		return 85 + 10*progress
++	case 2:
++		return -20 + 120*progress
++	case 3:
++		return -25 - 55*math.Sin(math.Pi*progress)
++	case 4:
++		return 100 - 155*progress
++	case 5:
++		return 10 - 20*progress
++	default:
++		return 0
++	}
++}
++
++// 英語の語彙ストレス。第1強勢を高いピッチアクセント、第2強勢を中程度、
++// 無強勢は低めに置き、母音内で軽く山を作る。
++func englishStressTarget(mora linguistics.Mora, progress float64) float64 {
++	base := -10.0
++	if mora.Vowel == "" && mora.Stress == 0 {
++		return 0
++	}
++	switch mora.Stress {
++	case 1:
++		base = 95
++	case 2:
++		base = 55
++	case 0:
++		base = -15
++	}
++	return base - 18*progress + 12*math.Sin(math.Pi*progress)
++}
+diff --git a/internal/tts/language_pitch_zh_en_test.go b/internal/tts/language_pitch_zh_en_test.go
+new file mode 100644
+index 0000000..9acb221
+--- /dev/null
++++ b/internal/tts/language_pitch_zh_en_test.go
+@@ -0,0 +1,23 @@
++package tts
++
++import (
++	"math"
++	"testing"
++
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/prosody"
++)
++
++func TestChineseTonePitchCurve(t *testing.T) {
++	morae := []linguistics.Mora{{Tone: 1}, {Tone: 2}, {Tone: 3}, {Tone: 4}}
++	timings := []prosody.MoraTiming{{StartMS: 0, DurationMS: 100}, {StartMS: 100, DurationMS: 100}, {StartMS: 200, DurationMS: 100}, {StartMS: 300, DurationMS: 100}}
++	curve, enabled := chineseProfile{}.AutomaticPitchCurve(Config{ApplyPitch: true, IntonationStrength: 4}, nil, morae, timings, 420)
++	if !enabled || curve == nil || curve.FrameMS != 10 || len(curve.Cents) < 2 {
++		t.Fatalf("curve=%+v enabled=%v", curve, enabled)
++	}
++	for _, value := range curve.Cents {
++		if math.IsNaN(value) || math.IsInf(value, 0) {
++			t.Fatalf("non-finite cents: %v", value)
++		}
++	}
++}
+diff --git a/internal/tts/language_profile.go b/internal/tts/language_profile.go
+index 920b0b4..fd95993 100644
+--- a/internal/tts/language_profile.go
++++ b/internal/tts/language_profile.go
+@@ -24,10 +24,16 @@ type languageProfile interface {
+ 
+ func languageProfileFor(language string) languageProfile {
+ 	normalized := linguistics.NormalizeLanguage(language)
+-	if normalized == linguistics.LanguageJapanese {
++	switch normalized {
++	case linguistics.LanguageJapanese:
+ 		return japaneseProfile{}
++	case linguistics.LanguageChinese:
++		return chineseProfile{}
++	case linguistics.LanguageEnglish:
++		return englishProfile{}
++	default:
++		return defaultWaveformProfile{language: normalized}
+ 	}
+-	return defaultWaveformProfile{language: normalized}
+ }
+ 
+ type defaultWaveformProfile struct {

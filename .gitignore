@@ -22,5 +22,5 @@ app/src/main/jniLibs/
 # 产物
 *.apk
 
-# CI 用固定签名（私有仓库内保留，保证各版本可覆盖安装）
-!engine/release.keystore
+# 签名密钥只通过 GitHub secret 注入，绝不入库（仓库已公开）
+engine/*.keystore

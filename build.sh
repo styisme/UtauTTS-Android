@@ -22,6 +22,9 @@ fi
 
 "$HERE/scripts/build-native-android.sh" "$UPSTREAM" "$HERE/app/src/main/jniLibs"
 python3 "$HERE/scripts/build-assets.py" "$UPSTREAM" "$HERE/app/src/main/assets/data.zip"
-[[ -f "$HERE/utautts.keystore" ]] || cp "$HERE/engine/release.keystore" "$HERE/utautts.keystore"
+if [[ ! -f "$HERE/utautts.keystore" ]]; then
+  echo "missing utautts.keystore；签名密钥不随仓库分发，请向维护者获取或设置 UTAUTTS_* 环境变量" >&2
+  exit 1
+fi
 
 exec "$HERE/gradlew" --no-daemon -p "$HERE" :app:assembleRelease

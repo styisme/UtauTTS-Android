@@ -432,7 +432,7 @@ public class MainActivity extends AppCompatActivity {
                 return plan;
             }
         }
-        if (plan != null && ("ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1]))) {
+        if (plan != null && "ja-zh".equals(plan[1])) {
             request.put("apply_pitch", false);
         }
         return plan;
@@ -755,8 +755,7 @@ public class MainActivity extends AppCompatActivity {
                     utterance.put("mora_duration_ms", settings.mora);
                     utterance.put("pause_duration_ms", settings.pause);
                     utterance.put("intonation", settings.intonation);
-                    boolean foreign = "ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1])
-                            || "en-ja".equals(plan[1]);
+                    boolean foreign = "ja-zh".equals(plan[1]) || "en-ja".equals(plan[1]);
                     utterance.put("apply_pitch", !foreign);
                     JSONObject analyzeRequest = new JSONObject();
                     analyzeRequest.put("text", reading.isEmpty() ? text : reading);

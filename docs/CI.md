@@ -29,9 +29,9 @@
    音源 ZIP 内的文件名是 Shift-JIS，脚本按 `cp437 → cp932` 解码后落到 `voice/`；
    模型 JSON 放 `models/`；Open JTalk 词典从 `r9y9/open_jtalk` v1.11.1 发行包下载到 `runtime/`。
    最终压成 `app/src/main/assets/data.zip`（约 87 MiB），App 首启解压。
-5. **签名**：优先用仓库内 `engine/release.keystore`（密码默认 `utautts`，可用
-   `UTAUTTS_STORE_PASSWORD` / `UTAUTTS_KEY_ALIAS` / `UTAUTTS_KEY_PASSWORD` 覆盖）；
-   也可以在仓库 secret 里放 `ANDROID_KEYSTORE_BASE64` 覆盖它。
+5. **签名**：只从仓库 secret `ANDROID_KEYSTORE_BASE64` 注入；仓库不保存 keystore。
+   同时可设置 `UTAUTTS_STORE_PASSWORD` / `UTAUTTS_KEY_ALIAS` / `UTAUTTS_KEY_PASSWORD`。
+   缺少 `ANDROID_KEYSTORE_BASE64` 时构建直接失败，避免临时密钥造成签名不一致。
    保持同一签名，用户才能覆盖安装升级。
 6. **Gradle**：`./gradlew --no-daemon :app:assembleRelease`。
 7. **校验**：`zipalign -c -P 16 4` 与 `apksigner verify --print-certs`，然后改名
@@ -45,7 +45,7 @@ export UPSTREAM=/path/to/UtauTTS   # 已 apply 补丁的上游源码
 
 ./scripts/build-native-android.sh "$UPSTREAM" app/src/main/jniLibs
 python3 scripts/build-assets.py "$UPSTREAM" app/src/main/assets/data.zip
-cp engine/release.keystore utautts.keystore
+# 把维护者提供的 utautts.keystore 放到仓库根目录
 
 ./gradlew --no-daemon :app:assembleRelease
 ```
@@ -55,5 +55,5 @@ cp engine/release.keystore utautts.keystore
 - **补丁打不上**：上游 commit 变了。重新生成：
   `git -C upstream diff <base> -- . ':(exclude)android' > engine/utautts-android.patch`。
 - **NDK 下载慢**：工作流对 `ndk;27.2.12479018` 做了缓存，首次仍会久一些。
-- **签名不一致**：确认 `engine/release.keystore` 没有被 secret 覆盖成另一份。
+- **签名不一致**：确认 `ANDROID_KEYSTORE_BASE64` secret 与历史版本使用同一份 keystore。
 - **`data.zip` 缺失**：`app/src/main/assets/*.zip` 不入库，必须由第 4 步生成。

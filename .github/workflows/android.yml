@@ -97,25 +97,26 @@ jobs:
       - name: Build runtime assets
         run: python3 scripts/build-assets.py upstream app/src/main/assets/data.zip
 
-      # 6. 签名：优先用仓库内 engine/release.keystore（保证升级覆盖安装签名不变）；
-      #    也可以通过 ANDROID_KEYSTORE_BASE64 secret 注入自己的 keystore。
+      # 6. 签名：密钥只从 repository secret 注入。仓库公开后不能把 keystore 放进 Git，
+      #    否则任何人都能签同包名更新；ANDROID_KEYSTORE_BASE64 缺失时直接失败，
+      #    不能生成临时密钥，否则覆盖安装会签名不一致。
       - name: Prepare signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          UTAUTTS_STORE_PASSWORD: ${{ secrets.UTAUTTS_STORE_PASSWORD }}
+          UTAUTTS_KEY_ALIAS: ${{ secrets.UTAUTTS_KEY_ALIAS }}
+          UTAUTTS_KEY_PASSWORD: ${{ secrets.UTAUTTS_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > utautts.keystore
-            echo "using keystore from secret"
-          elif [ -f engine/release.keystore ]; then
-            cp engine/release.keystore utautts.keystore
-            echo "using keystore from repository"
-          else
-            keytool -genkeypair -keystore utautts.keystore -storepass utautts -keypass utautts \
-              -alias utautts -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=UtauTTS, O=UtauTTS, C=JP"
-            echo "generated throwaway keystore"
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is required"
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > utautts.keystore
+          echo "UTAUTTS_STORE_PASSWORD=${UTAUTTS_STORE_PASSWORD:-utautts}" >> "$GITHUB_ENV"
+          echo "UTAUTTS_KEY_ALIAS=${UTAUTTS_KEY_ALIAS:-utautts}" >> "$GITHUB_ENV"
+          echo "UTAUTTS_KEY_PASSWORD=${UTAUTTS_KEY_PASSWORD:-utautts}" >> "$GITHUB_ENV"
+          echo "using keystore from secret"
 
       # 7. Gradle 打包（MD3 UI、三语文案、语言/模型下拉、USTX 导出都在 app/ 里）
       - name: Assemble release APK

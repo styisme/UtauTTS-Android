@@ -17,4 +17,5 @@
     <color name="md_outline">#79747E</color>
     <color name="md_error">#B3261E</color>
     <color name="md_on_error">#FFFFFF</color>
+    <color name="icon_background">#101A24</color>
 </resources>

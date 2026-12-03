@@ -176,7 +176,8 @@ export UPSTREAM=/path/to/UtauTTS          # 已 apply 补丁
 
 ./scripts/build-native-android.sh "$UPSTREAM" app/src/main/jniLibs
 python3 scripts/build-assets.py "$UPSTREAM" app/src/main/assets/data.zip
-cp engine/release.keystore utautts.keystore
+# 签名密钥不随仓库分发：把维护者提供的 utautts.keystore 放到仓库根目录
+# （CI 从 ANDROID_KEYSTORE_BASE64 secret 注入）
 ./gradlew --no-daemon :app:assembleRelease
 ```
 

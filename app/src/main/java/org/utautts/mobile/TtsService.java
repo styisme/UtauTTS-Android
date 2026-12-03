@@ -189,8 +189,8 @@ public class TtsService extends TextToSpeechService {
                     synth.put("method", "waveform-synthesis");
                     synth.put("output_path", wav.getAbsolutePath());
                     synth.put("settings", SynthSettings.load(this).toJson());
-                    if ("ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1])) {
-                        // 与对话页一致：日语声库唱中文时关闭自动语调
+                    if ("ja-zh".equals(plan[1])) {
+                        // ja-zh 已丢四声，关闭自动语调；zh-cvvc 由引擎按声调生成
                         synth.put("apply_pitch", false);
                     }
                     String modelId = selectedModelId(runtime);

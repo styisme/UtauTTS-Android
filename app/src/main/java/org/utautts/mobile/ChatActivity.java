@@ -1145,8 +1145,7 @@ public class ChatActivity extends AppCompatActivity {
                 utterance.put("mora_duration_ms", settings.mora);
                 utterance.put("pause_duration_ms", settings.pause);
                 utterance.put("intonation", settings.intonation);
-                boolean foreign = enToJa || "ja-zh".equals(plan[1])
-                        || "zh-cvvc".equals(plan[1]);
+                boolean foreign = enToJa || "ja-zh".equals(plan[1]);
                 utterance.put("apply_pitch", !foreign);
                 String modelId = currentModelId();
                 if (modelId != null && !modelId.isEmpty()) {
@@ -1643,8 +1642,8 @@ public class ChatActivity extends AppCompatActivity {
     /**
      * 对特殊语言计划做请求预处理：
      * - en-ja：调用引擎 en-arpasing 得到 ARPAbet，再转假名，改用 ja-kana；
-     * - ja-zh / zh-cvvc：日语声库唱中文时关闭自动语调，避免韵律模型把中文
-     *   四声预测成明显错误的高低声调（比继续套日语 pitch 更稳定）。
+     * - ja-zh：日语声库唱中文时关闭自动语调（字形转假名后已丢四声，
+     *   再套日语 pitch 只会更怪）；zh-cvvc 保留自动语调，由引擎按拼音声调生成。
      */
     private String[] prepareRequest(JSONObject request, String text, String[] plan) throws JSONException {
         if (plan != null && "en-ja".equals(plan[1])) {
@@ -1665,7 +1664,7 @@ public class ChatActivity extends AppCompatActivity {
                 return plan;
             }
         }
-        if (plan != null && ("ja-zh".equals(plan[1]) || "zh-cvvc".equals(plan[1]))) {
+        if (plan != null && "ja-zh".equals(plan[1])) {
             request.put("apply_pitch", false);
         }
         return plan;
