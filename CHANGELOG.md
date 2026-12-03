@@ -22,6 +22,20 @@
 
 ---
 
+## [1.3.1] - 2026-12-03
+
+立绘读取改为对齐 OpenUtau 的 Classic 声库规则，不再靠文件名关键字猜测。
+
+### Fixed
+- 立绘解析顺序：`character.yaml` 的 `portrait` → `character.yaml` 的 `image` → `character.txt` 的 `image=`；
+  三者都没有时才回落到 `character.png` / `char.png` / 最大图片（仅移动端兜底）。
+- 读取 `portrait_opacity`（默认 0.67）与 `portrait_height`（0 表示 OpenUtau 的 800px 策略）；
+  待机时压到不超过 0.42 保证文字可读，朗读时提亮到配置值。
+- `character.txt` 按 UTAU 规范默认 Shift-JIS 读取（UTF-8 严格解码失败时回退），支持 `name` / `名前`。
+- 路径按声库根目录解析，拒绝绝对路径与 `..` 越界；`character.yaml` 只取顶层字段。
+
+---
+
 ## [1.3.0] - 2026-12-03
 
 主界面从「表单 + 单句合成」改成对话式：输入一段话，自动断句、逐句换行演唱，

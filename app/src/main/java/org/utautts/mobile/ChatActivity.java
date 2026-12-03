@@ -109,6 +109,9 @@ public class ChatActivity extends AppCompatActivity {
     private boolean paused = false;
     private Line current;
     private Bitmap portraitBitmap;
+    /** 立绘待机 / 朗读时的透明度，来自 character.yaml 的 portrait_opacity。 */
+    private float portraitIdleAlpha = 0.35f;
+    private float portraitActiveAlpha = PortraitConfig.DEFAULT_OPACITY;
 
     private MaterialToolbar toolbar;
     private ImageView portrait;
@@ -698,22 +701,32 @@ public class ChatActivity extends AppCompatActivity {
         }
         JSONObject bank = banks.get(Math.max(0, Math.min(selectedBank, banks.size() - 1)));
         File directory = bankDirectory(bank);
-        File image = findPortrait(directory);
-        if (image == null) {
+        PortraitConfig config = PortraitConfig.load(directory);
+        if (config.image == null) {
             portrait.setVisibility(View.GONE);
             portraitLabel.setVisibility(View.GONE);
             return;
         }
         try {
+            // OpenUtau：portrait_height 为 0 时把高于 800px 的图缩到 800px；否则按配置高度。
+            int targetHeight = config.height > 0
+                    ? config.height
+                    : Math.max(800, getResources().getDisplayMetrics().heightPixels);
+            portraitIdleAlpha = Math.max(0.15f, Math.min(config.opacity, 0.42f));
+            portraitActiveAlpha = Math.max(portraitIdleAlpha, Math.min(config.opacity, 0.85f));
+
             portrait.setImageDrawable(null);
             if (portraitBitmap != null && !portraitBitmap.isRecycled()) {
                 portraitBitmap.recycle();
             }
-            portraitBitmap = decodeSampled(image, 1600);
+            portraitBitmap = decodeSampled(config.image, targetHeight);
             portrait.setImageBitmap(portraitBitmap);
             portrait.setVisibility(View.VISIBLE);
-            portrait.setAlpha(0.32f);
-            portraitLabel.setText(bank.optString("name", bank.optString("id")));
+            portrait.setAlpha(portraitIdleAlpha);
+            String label = config.name == null || config.name.isEmpty()
+                    ? bank.optString("name", bank.optString("id"))
+                    : config.name;
+            portraitLabel.setText(label);
             portraitLabel.setVisibility(View.VISIBLE);
         } catch (Throwable ignored) {
             portrait.setVisibility(View.GONE);
@@ -730,56 +743,15 @@ public class ChatActivity extends AppCompatActivity {
         return new File(voiceDir, bank.optString("id"));
     }
 
-    private File findPortrait(File directory) {
-        if (directory == null || !directory.isDirectory()) {
-            return null;
-        }
-        File[] files = directory.listFiles();
-        if (files == null) {
-            return null;
-        }
-        List<File> images = new ArrayList<>();
-        for (File file : files) {
-            String name = file.getName().toLowerCase(Locale.ROOT);
-            if (!file.isFile()) {
-                continue;
-            }
-            if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
-                    || name.endsWith(".webp")) {
-                images.add(file);
-            }
-        }
-        // 先按文件名里的关键字挑，再按体积（立绘通常远大于图标）
-        String[] keywords = {"character", "立", "立ち", "rei", "レイ", "portrait", "chara"};
-        for (String keyword : keywords) {
-            for (File image : images) {
-                if (image.getName().toLowerCase(Locale.ROOT).contains(keyword)) {
-                    return image;
-                }
-            }
-        }
-        images.sort(new Comparator<File>() {
-            @Override
-            public int compare(File left, File right) {
-                return Long.compare(right.length(), left.length());
-            }
-        });
-        for (File image : images) {
-            if (image.length() > 64 * 1024) {
-                return image;
-            }
-        }
-        return images.isEmpty() ? null : images.get(0);
-    }
-
-    private Bitmap decodeSampled(File file, int maxSide) {
+    private Bitmap decodeSampled(File file, int targetHeight) {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
         int sample = 1;
         int width = bounds.outWidth;
         int height = bounds.outHeight;
-        while (width / sample > maxSide || height / sample > maxSide) {
+        int maxWidth = Math.max(targetHeight, getResources().getDisplayMetrics().widthPixels);
+        while (height / sample > targetHeight || width / sample > maxWidth) {
             sample *= 2;
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
@@ -792,7 +764,7 @@ public class ChatActivity extends AppCompatActivity {
             return;
         }
         portrait.animate()
-                .alpha(speaking ? 0.78f : 0.32f)
+                .alpha(speaking ? portraitActiveAlpha : portraitIdleAlpha)
                 .scaleX(speaking ? 1.03f : 1.0f)
                 .scaleY(speaking ? 1.03f : 1.0f)
                 .setDuration(350)

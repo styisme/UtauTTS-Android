@@ -100,12 +100,23 @@ SAF Uri ──copyToCache──► cache/imports/<原文件名>.zip
 | 断句 | `SentenceSplitter`：换行 / 句末标点 / 48 字二次切分，纯 Java、可单测 |
 | 消息 | `item_chat_user.xml`（右对齐）、`item_chat_bot.xml`（左对齐，含读音与状态） |
 | 播放 | 每句一次 `synthesize` → `cache/chat/line_<n>.wav`；`MediaPlayer` 完成回调推进队列 |
-| 立绘 | 声库目录里按 character/立/rei 等关键字找图，否则取最大图；`BitmapFactory` 采样到 1600px |
+| 立绘 | 按 OpenUtau Classic 规则：`character.yaml` 的 `portrait` → `image` → `character.txt` 的 `image=` → 文件名兜底；`portrait_opacity` / `portrait_height` 生效 |
 | 提亮 | 朗读时 `alpha 0.78 / scale 1.03`，结束回到 `0.32`，用 `ViewPropertyAnimator` |
 | 生命周期 | `onPause` 停止播放；若合成结果在离开后才回来，只保留气泡与 wav，不自动外放 |
 
 与 OpenUtau 的对应：OpenUtau 在编辑区显示角色立绘、播放时高亮当前音；本实现把「当前句」的
 高亮放在气泡与立绘亮度上，避免在手机上做过重的逐音高亮。
+
+立绘读取细节（`PortraitConfig`）：
+
+| OpenUtau | 本实现 |
+| --- | --- |
+| `character.yaml` 的 `portrait`（相对声库目录） | 同名同义，支持子目录，拒绝 `..` |
+| `character.yaml` 的 `image`（头像） | 没有 `portrait` 时作为立绘兜底 |
+| `character.txt` 的 `image=` | 同上，按 Shift-JIS 优先解析 |
+| `portrait_opacity` 默认 0.67 | 读取；待机压到 ≤0.42 保证文字可读，朗读时用配置值 |
+| `portrait_height`，0 = 高于 800px 缩到 800 | 读取；0 时按屏幕高度采样，保证背景清晰 |
+| 没有配置就不显示 | 额外加文件名兜底：`character.png` / `char.png` / 目录内最大图 |
 
 ## 自动构建
 
