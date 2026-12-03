@@ -321,6 +321,12 @@ public class UtteranceEditorActivity extends AppCompatActivity {
         JSONObject request = new JSONObject();
         request.put("text", text);
         request.put("language", language);
+        if (!phonemizer.isEmpty()) {
+            request.put("phonemizer", phonemizer);
+        }
+        if (!bankId.isEmpty()) {
+            request.put("voicebank_id", bankId);
+        }
         JSONObject result = callOk("analyze", request.toString()).getJSONObject("result");
         Analysis analysis = new Analysis();
         analysis.reading = result.optString("reading", "");
