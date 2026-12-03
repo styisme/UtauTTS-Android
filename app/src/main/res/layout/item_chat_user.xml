@@ -1,12 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 用户气泡：右对齐，保留原始输入（含换行） -->
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/bubble_text"
+<!-- 用户气泡：右对齐，保留原始输入（含换行）；底部标注本条消息锁定的声库 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/bubble_root"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_bubble_user"
+    android:orientation="vertical"
     android:paddingHorizontal="14dp"
-    android:paddingVertical="10dp"
-    android:textAppearance="?attr/textAppearanceBodyLarge"
-    android:textColor="?attr/colorOnPrimaryContainer"
-    android:textIsSelectable="true" />
+    android:paddingVertical="10dp">
+
+    <TextView
+        android:id="@+id/bubble_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="?attr/colorOnPrimaryContainer"
+        android:textIsSelectable="true" />
+
+    <TextView
+        android:id="@+id/bubble_bank"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:alpha="0.78"
+        android:textAppearance="?attr/textAppearanceLabelSmall"
+        android:textColor="?attr/colorOnPrimaryContainer" />
+</LinearLayout>

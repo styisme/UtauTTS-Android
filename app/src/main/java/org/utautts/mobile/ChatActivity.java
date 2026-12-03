@@ -52,8 +52,10 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
@@ -108,7 +110,9 @@ public class ChatActivity extends AppCompatActivity {
     /** onPause 后合成结果仍会回到主线程，此时不应再起播。 */
     private boolean paused = false;
     private Line current;
-    private Bitmap portraitBitmap;
+    /** 立绘缓存：对话里可能有多条消息属于不同声库，切换时不能每次重新解码大图。 */
+    private final Map<Integer, PortraitEntry> portraits = new LinkedHashMap<>();
+    private int portraitShown = -1;
     /** 立绘待机 / 朗读时的透明度，来自 character.yaml 的 portrait_opacity。 */
     private float portraitIdleAlpha = 0.35f;
     private float portraitActiveAlpha = PortraitConfig.DEFAULT_OPACITY;
@@ -134,14 +138,21 @@ public class ChatActivity extends AppCompatActivity {
     private static final class Line {
         final int id;
         final String text;
+        final String bankId;
+        final String bankName;
+        final int bankIndex;
         final View root;
         final TextView reading;
         final TextView state;
         File wav;
 
-        Line(int id, String text, View root, TextView reading, TextView state) {
+        Line(int id, String text, String bankId, String bankName, int bankIndex,
+             View root, TextView reading, TextView state) {
             this.id = id;
             this.text = text;
+            this.bankId = bankId;
+            this.bankName = bankName;
+            this.bankIndex = bankIndex;
             this.root = root;
             this.reading = reading;
             this.state = state;
@@ -408,6 +419,16 @@ public class ChatActivity extends AppCompatActivity {
             setStatus(getString(R.string.status_not_ready));
             return;
         }
+        // 本条消息使用的声库在此刻锁定；之后顶部切换声库也不会影响已排队的句子
+        int bankIndex = Math.max(0, Math.min(selectedBank, banks.size() - 1));
+        JSONObject bank = banks.get(bankIndex);
+        String bankId = bank.optString("id");
+        String bankName = bank.optString("name", bankId);
+        if (bankId == null || bankId.isEmpty()) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+
         chatField.setError(null);
         chatInput.setText("");
         if (chatContainer.getChildCount() == 1) {
@@ -415,20 +436,24 @@ public class ChatActivity extends AppCompatActivity {
             chatContainer.removeAllViews();
         }
 
-        addUserBubble(raw);
+        addUserBubble(raw, bankName);
         List<String> sentences = SentenceSplitter.split(raw);
         for (String sentence : sentences) {
-            Line line = addBotBubble(sentence);
+            Line line = addBotBubble(sentence, bankId, bankName, bankIndex);
             queue.add(line);
         }
         scrollToBottom();
         startNext();
     }
 
-    private void addUserBubble(String text) {
-        TextView bubble = (TextView) getLayoutInflater().inflate(R.layout.item_chat_user, chatContainer, false);
-        bubble.setText(text);
-        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82));
+    private void addUserBubble(String text, String bankName) {
+        View bubble = getLayoutInflater().inflate(R.layout.item_chat_user, chatContainer, false);
+        TextView body = bubble.findViewById(R.id.bubble_text);
+        TextView label = bubble.findViewById(R.id.bubble_bank);
+        body.setText(text);
+        // 气泡底部标注本条消息锁定的声库：之后顶部再切声库，这一段的归属仍然清楚
+        label.setText(bankName);
+        body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.gravity = Gravity.END;
@@ -436,11 +461,13 @@ public class ChatActivity extends AppCompatActivity {
         chatContainer.addView(bubble, params);
     }
 
-    private Line addBotBubble(String text) {
+    private Line addBotBubble(String text, String bankId, String bankName, int bankIndex) {
         View root = getLayoutInflater().inflate(R.layout.item_chat_bot, chatContainer, false);
+        TextView bankLabel = root.findViewById(R.id.bubble_bank);
         TextView body = root.findViewById(R.id.bubble_text);
         TextView reading = root.findViewById(R.id.bubble_reading);
         TextView state = root.findViewById(R.id.bubble_state);
+        bankLabel.setText(bankName);
         body.setText(text);
         root.setMinimumWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.55));
         state.setText(R.string.chat_synth);
@@ -450,7 +477,8 @@ public class ChatActivity extends AppCompatActivity {
         params.bottomMargin = dp(6);
         chatContainer.addView(root, params);
 
-        final Line line = new Line(++lineSequence, text, root, reading, state);
+        final Line line = new Line(++lineSequence, text, bankId, bankName, bankIndex,
+                root, reading, state);
         root.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -490,7 +518,7 @@ public class ChatActivity extends AppCompatActivity {
             request.put("text", line.text);
             request.put("language", plan[0]);
             request.put("phonemizer", plan[1]);
-            request.put("voicebank_id", currentBankId());
+            request.put("voicebank_id", line.bankId);
             request.put("method", "waveform-synthesis");
             request.put("output_path", output.getAbsolutePath());
             request.put("settings", settings.toJson());
@@ -540,6 +568,8 @@ public class ChatActivity extends AppCompatActivity {
             return;
         }
         try {
+            // 先切到这句所属声库的立绘，再出声
+            showPortrait(line.bankIndex);
             releasePlayer();
             player = new MediaPlayer();
             player.setDataSource(line.wav.getAbsolutePath());
@@ -575,6 +605,8 @@ public class ChatActivity extends AppCompatActivity {
         stopButton.setVisibility(View.GONE);
         progress.setVisibility(View.GONE);
         setPortraitSpeaking(false);
+        // 队列结束，背景回到顶部当前声库的立绘
+        updatePortrait();
         setStatus(getString(R.string.status_ready_voicebank, banks.size()));
     }
 
@@ -603,6 +635,7 @@ public class ChatActivity extends AppCompatActivity {
         stopButton.setVisibility(View.GONE);
         progress.setVisibility(View.GONE);
         setPortraitSpeaking(false);
+        updatePortrait();
     }
 
     private void clearConversation() {
@@ -692,45 +725,98 @@ public class ChatActivity extends AppCompatActivity {
     // 声库立绘
     // ------------------------------------------------------------------
 
-    /** 当前声库的立绘：优先 character 类图片，否则取目录里最大的 png/jpg。 */
+    private static final class PortraitEntry {
+        final Bitmap bitmap;
+        final float idleAlpha;
+        final float activeAlpha;
+        final String label;
+
+        PortraitEntry(Bitmap bitmap, float idleAlpha, float activeAlpha, String label) {
+            this.bitmap = bitmap;
+            this.idleAlpha = idleAlpha;
+            this.activeAlpha = activeAlpha;
+            this.label = label;
+        }
+    }
+
+    /** 顶部声库下拉对应的立绘（预览与待机背景）。 */
     private void updatePortrait() {
-        if (banks.isEmpty()) {
+        showPortrait(Math.max(0, Math.min(selectedBank, banks.size() - 1)));
+    }
+
+    /**
+     * 切换到某个声库的立绘。每句朗读前按该句自己的 bankIndex 调用，
+     * 因此同一段对话里不同消息可以各自显示自己的声库立绘。
+     */
+    private void showPortrait(int index) {
+        if (banks.isEmpty() || index < 0 || index >= banks.size()) {
             portrait.setVisibility(View.GONE);
             portraitLabel.setVisibility(View.GONE);
+            portraitShown = -1;
             return;
         }
-        JSONObject bank = banks.get(Math.max(0, Math.min(selectedBank, banks.size() - 1)));
+        PortraitEntry entry = portraits.get(index);
+        if (entry == null) {
+            entry = loadPortrait(index);
+            if (entry == null) {
+                portrait.setImageDrawable(null);
+                portrait.setVisibility(View.GONE);
+                portraitLabel.setVisibility(View.GONE);
+                portraitShown = -1;
+                return;
+            }
+            portraits.put(index, entry);
+            trimPortraits();
+        }
+        // 取消上一句残留的淡入动画，否则会把新立绘的透明度拖回旧声库的值
+        portrait.animate().cancel();
+        portraitIdleAlpha = entry.idleAlpha;
+        portraitActiveAlpha = entry.activeAlpha;
+        portrait.setImageBitmap(entry.bitmap);
+        portrait.setVisibility(View.VISIBLE);
+        portrait.setAlpha(entry.idleAlpha);
+        portraitLabel.setText(entry.label);
+        portraitLabel.setVisibility(View.VISIBLE);
+        portraitShown = index;
+    }
+
+    /** 只缓存最近两个声库的立绘；被淘汰且未在显示中的 Bitmap 立即回收。 */
+    private void trimPortraits() {
+        while (portraits.size() > 2) {
+            java.util.Iterator<Map.Entry<Integer, PortraitEntry>> it = portraits.entrySet().iterator();
+            Map.Entry<Integer, PortraitEntry> eldest = it.next();
+            PortraitEntry value = eldest.getValue();
+            it.remove();
+            if (eldest.getKey() != portraitShown && value.bitmap != null && !value.bitmap.isRecycled()) {
+                value.bitmap.recycle();
+            }
+        }
+    }
+
+    private PortraitEntry loadPortrait(int index) {
+        JSONObject bank = banks.get(index);
         File directory = bankDirectory(bank);
         PortraitConfig config = PortraitConfig.load(directory);
         if (config.image == null) {
-            portrait.setVisibility(View.GONE);
-            portraitLabel.setVisibility(View.GONE);
-            return;
+            return null;
         }
         try {
             // OpenUtau：portrait_height 为 0 时把高于 800px 的图缩到 800px；否则按配置高度。
             int targetHeight = config.height > 0
                     ? config.height
                     : Math.max(800, getResources().getDisplayMetrics().heightPixels);
-            portraitIdleAlpha = Math.max(0.15f, Math.min(config.opacity, 0.42f));
-            portraitActiveAlpha = Math.max(portraitIdleAlpha, Math.min(config.opacity, 0.85f));
-
-            portrait.setImageDrawable(null);
-            if (portraitBitmap != null && !portraitBitmap.isRecycled()) {
-                portraitBitmap.recycle();
+            float idle = Math.max(0.15f, Math.min(config.opacity, 0.42f));
+            float active = Math.max(idle, Math.min(config.opacity, 0.85f));
+            Bitmap bitmap = decodeSampled(config.image, targetHeight);
+            if (bitmap == null) {
+                return null;
             }
-            portraitBitmap = decodeSampled(config.image, targetHeight);
-            portrait.setImageBitmap(portraitBitmap);
-            portrait.setVisibility(View.VISIBLE);
-            portrait.setAlpha(portraitIdleAlpha);
             String label = config.name == null || config.name.isEmpty()
                     ? bank.optString("name", bank.optString("id"))
                     : config.name;
-            portraitLabel.setText(label);
-            portraitLabel.setVisibility(View.VISIBLE);
+            return new PortraitEntry(bitmap, idle, active, label);
         } catch (Throwable ignored) {
-            portrait.setVisibility(View.GONE);
-            portraitLabel.setVisibility(View.GONE);
+            return null;
         }
     }
 
@@ -1153,10 +1239,12 @@ public class ChatActivity extends AppCompatActivity {
         super.onDestroy();
         stopConversation();
         dismissImportProgress();
-        if (portraitBitmap != null && !portraitBitmap.isRecycled()) {
-            portraitBitmap.recycle();
-            portraitBitmap = null;
+        for (PortraitEntry entry : portraits.values()) {
+            if (entry.bitmap != null && !entry.bitmap.isRecycled()) {
+                entry.bitmap.recycle();
+            }
         }
+        portraits.clear();
         final Engine closing = engine;
         engine = null;
         worker.execute(new Runnable() {

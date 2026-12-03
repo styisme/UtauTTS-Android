@@ -10,7 +10,7 @@
     <string name="label_voicebank">Voicebank</string>
     <string name="label_text">Text</string>
     <string name="hint_text">Text to synthesize</string>
-    <string name="hint_voicebank">Choose a voicebank</string>
+    <string name="hint_voicebank">Voicebank for this message</string>
 
     <string name="action_analyze">Analyze</string>
     <string name="action_synthesize">Synthesize &amp; play</string>

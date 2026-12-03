@@ -10,7 +10,7 @@
     <string name="label_voicebank">ボイスバンク</string>
     <string name="label_text">テキスト</string>
     <string name="hint_text">読み上げるテキストを入力</string>
-    <string name="hint_voicebank">ボイスバンクを選択</string>
+    <string name="hint_voicebank">このメッセージの声庫</string>
 
     <string name="action_analyze">解析</string>
     <string name="action_synthesize">合成して再生</string>

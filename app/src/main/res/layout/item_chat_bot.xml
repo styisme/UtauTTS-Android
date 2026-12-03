@@ -10,6 +10,13 @@
     android:paddingVertical="10dp">
 
     <TextView
+        android:id="@+id/bubble_bank"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textAppearance="?attr/textAppearanceLabelSmall"
+        android:textColor="?attr/colorOnSurfaceVariant" />
+
+    <TextView
         android:id="@+id/bubble_text"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
