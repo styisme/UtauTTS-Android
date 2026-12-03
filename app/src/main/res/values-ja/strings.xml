@@ -118,4 +118,15 @@
     <string name="action_clear_chat">会話をクリア</string>
     <string name="action_chat">会話モード</string>
     <string name="action_single">単文モード</string>
+
+    <string name="action_synth_language">合成言語</string>
+    <string name="action_model">モデル</string>
+    <string name="menu_value">%1$s：%2$s</string>
+    <string name="settings_section_chat">会話と表示</string>
+    <string name="settings_default_language">既定の合成言語</string>
+    <string name="settings_default_language_desc">新しいメッセージに適用。会話画面のメニューから一時的に切り替えることもできます。</string>
+    <string name="settings_auto_scroll">最新の行へ自動スクロール</string>
+    <string name="settings_auto_scroll_desc">オフにすると、後の文を合成している間も読み位置が動きません。</string>
+    <string name="settings_portrait_highlight">読み上げ時に立ち絵を明るく</string>
+    <string name="settings_portrait_highlight_desc">オフにすると背景立ち絵は待機時の透明度のままです。</string>
 </resources>

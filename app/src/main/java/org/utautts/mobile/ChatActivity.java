@@ -102,6 +102,7 @@ public class ChatActivity extends AppCompatActivity {
     private MediaPlayer player;
     private SynthSettings settings;
 
+    private AppPrefs appPrefs;
     private int selectedBank = 0;
     private int selectedPlan = 0;
     private int selectedModel = 0;
@@ -123,8 +124,6 @@ public class ChatActivity extends AppCompatActivity {
     private TextInputLayout voicebankField;
     private TextInputLayout chatField;
     private MaterialAutoCompleteTextView voicebankInput;
-    private MaterialAutoCompleteTextView languageInput;
-    private MaterialAutoCompleteTextView modelInput;
     private TextInputEditText chatInput;
     private TextView statusView;
     private LinearLayout chatContainer;
@@ -165,6 +164,8 @@ public class ChatActivity extends AppCompatActivity {
         setContentView(R.layout.activity_chat);
 
         settings = SynthSettings.load(this);
+        appPrefs = AppPrefs.load(this);
+        selectedPlan = clampPlan(appPrefs.plan);
 
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -179,8 +180,6 @@ public class ChatActivity extends AppCompatActivity {
         portraitLabel = findViewById(R.id.portrait_label);
         voicebankField = findViewById(R.id.voicebank_field);
         voicebankInput = findViewById(R.id.voicebank_input);
-        languageInput = findViewById(R.id.language_input);
-        modelInput = findViewById(R.id.model_input);
         chatField = findViewById(R.id.chat_field);
         chatInput = findViewById(R.id.chat_input);
         statusView = findViewById(R.id.status);
@@ -204,7 +203,7 @@ public class ChatActivity extends AppCompatActivity {
             }
         });
 
-        renderPlans();
+        refreshMenuTitles();
         showIntro();
 
         worker.execute(new Runnable() {
@@ -222,6 +221,10 @@ public class ChatActivity extends AppCompatActivity {
         if (settings != null) {
             settings = SynthSettings.load(this);
         }
+        // 设置页可能改了默认合成语言 / 滚动 / 立绘；返回对话页立即生效
+        appPrefs = AppPrefs.load(this);
+        selectedPlan = clampPlan(appPrefs.plan);
+        refreshMenuTitles();
     }
 
     private boolean handleMenu(MenuItem item) {
@@ -232,6 +235,14 @@ public class ChatActivity extends AppCompatActivity {
         }
         if (id == R.id.action_clear_chat) {
             clearConversation();
+            return true;
+        }
+        if (id == R.id.action_synth_language) {
+            showPlanDialog();
+            return true;
+        }
+        if (id == R.id.action_model) {
+            showModelDialog();
             return true;
         }
         if (id == R.id.action_language) {
@@ -310,8 +321,9 @@ public class ChatActivity extends AppCompatActivity {
             main.post(new Runnable() {
                 @Override
                 public void run() {
+                    restoreSelectedModel();
                     renderVoicebanks();
-                    renderModels();
+                    refreshMenuTitles();
                     sendButton.setEnabled(!banks.isEmpty());
                     setStatus(getString(R.string.status_ready_voicebank, banks.size()));
                     updatePortrait();
@@ -650,6 +662,9 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     private void scrollToBottom() {
+        if (!appPrefs.autoScroll) {
+            return;
+        }
         chatScroll.post(new Runnable() {
             @Override
             public void run() {
@@ -849,6 +864,14 @@ public class ChatActivity extends AppCompatActivity {
         if (portrait.getVisibility() != View.VISIBLE) {
             return;
         }
+        if (!appPrefs.portraitHighlight) {
+            // 关闭「朗读提亮」后保持待机透明度，不做缩放和淡入淡出
+            portrait.animate().cancel();
+            portrait.setAlpha(portraitIdleAlpha);
+            portrait.setScaleX(1f);
+            portrait.setScaleY(1f);
+            return;
+        }
         portrait.animate()
                 .alpha(speaking ? portraitActiveAlpha : portraitIdleAlpha)
                 .scaleX(speaking ? 1.03f : 1.0f)
@@ -898,25 +921,99 @@ public class ChatActivity extends AppCompatActivity {
         });
     }
 
-    private void renderPlans() {
-        String[] labels = {
+    private String[] planLabels() {
+        return new String[]{
                 getString(R.string.synth_lang_auto),
                 getString(R.string.synth_lang_ja),
                 getString(R.string.synth_lang_zhja),
                 getString(R.string.synth_lang_en),
                 getString(R.string.synth_lang_zh)
         };
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_1, labels);
-        languageInput.setAdapter(adapter);
-        languageInput.setText(labels[0], false);
-        selectedPlan = 0;
-        languageInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                selectedPlan = position;
+    }
+
+    private int clampPlan(int plan) {
+        return Math.max(0, Math.min(plan, PLANS.length - 1));
+    }
+
+    /** 二级菜单里的「合成语言」：只影响之后发送的消息，选择即保存为默认。 */
+    private void showPlanDialog() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.action_synth_language)
+                .setSingleChoiceItems(planLabels(), clampPlan(selectedPlan),
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                dialog.dismiss();
+                                selectedPlan = which;
+                                appPrefs.plan = which;
+                                appPrefs.save(ChatActivity.this);
+                                refreshMenuTitles();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    /** 二级菜单里的「模型」：模型列表由引擎返回，第一项是引擎默认。 */
+    private void showModelDialog() {
+        if (models.isEmpty()) {
+            Toast.makeText(this, R.string.status_not_ready, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> labels = new ArrayList<>();
+        for (JSONObject item : models) {
+            labels.add(item.optString("name", item.optString("id")));
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.action_model)
+                .setSingleChoiceItems(labels.toArray(new String[0]), selectedModel,
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                dialog.dismiss();
+                                selectedModel = which;
+                                appPrefs.modelId = models.get(which).optString("id", "");
+                                appPrefs.save(ChatActivity.this);
+                                refreshMenuTitles();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    /** 启动时按保存的模型 id 找回下标；模型被删掉则回到默认。 */
+    private void restoreSelectedModel() {
+        selectedModel = 0;
+        if (appPrefs.modelId == null || appPrefs.modelId.isEmpty()) {
+            return;
+        }
+        for (int index = 0; index < models.size(); index++) {
+            if (appPrefs.modelId.equals(models.get(index).optString("id"))) {
+                selectedModel = index;
+                return;
             }
-        });
+        }
+    }
+
+    private void refreshMenuTitles() {
+        if (toolbar == null) {
+            return;
+        }
+        MenuItem planItem = toolbar.getMenu().findItem(R.id.action_synth_language);
+        if (planItem != null) {
+            int plan = clampPlan(selectedPlan);
+            planItem.setTitle(getString(R.string.menu_value,
+                    getString(R.string.action_synth_language), planLabels()[plan]));
+        }
+        MenuItem modelItem = toolbar.getMenu().findItem(R.id.action_model);
+        if (modelItem != null) {
+            String model = models.isEmpty()
+                    ? getString(R.string.model_default)
+                    : models.get(Math.max(0, Math.min(selectedModel, models.size() - 1)))
+                            .optString("name", getString(R.string.model_default));
+            modelItem.setTitle(getString(R.string.menu_value,
+                    getString(R.string.action_model), model));
+        }
     }
 
     private void applyModels(JSONObject result) {
@@ -935,21 +1032,6 @@ public class ChatActivity extends AppCompatActivity {
         }
     }
 
-    private void renderModels() {
-        if (models.isEmpty()) {
-            modelInput.setText(getString(R.string.model_default), false);
-            return;
-        }
-        List<String> names = new ArrayList<>();
-        for (JSONObject model : models) {
-            names.add(model.optString("name", model.optString("id")));
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_1, names);
-        modelInput.setAdapter(adapter);
-        modelInput.setText(names.get(0), false);
-        selectedModel = 0;
-    }
 
     // ------------------------------------------------------------------
     // 导入（与单句模式共用 VoicebankInstaller）

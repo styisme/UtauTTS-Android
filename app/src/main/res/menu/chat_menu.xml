@@ -13,6 +13,16 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_synth_language"
+        android:title="@string/action_synth_language"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_model"
+        android:title="@string/action_model"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_language"
         android:title="@string/action_language"
         app:showAsAction="never" />

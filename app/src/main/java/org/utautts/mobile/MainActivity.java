@@ -440,12 +440,16 @@ public class MainActivity extends AppCompatActivity {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_list_item_1, labels);
         languageInput.setAdapter(adapter);
-        languageInput.setText(labels[0], false);
-        selectedPlan = 0;
+        // 单句模式沿用设置页的默认合成语言；在这里改也写回默认
+        selectedPlan = Math.max(0, Math.min(AppPrefs.load(this).plan, labels.length - 1));
+        languageInput.setText(labels[selectedPlan], false);
         languageInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 selectedPlan = position;
+                AppPrefs prefs = AppPrefs.load(MainActivity.this);
+                prefs.plan = position;
+                prefs.save(MainActivity.this);
             }
         });
     }

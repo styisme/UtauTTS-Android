@@ -118,4 +118,15 @@
     <string name="action_clear_chat">Clear conversation</string>
     <string name="action_chat">Chat mode</string>
     <string name="action_single">Single-sentence mode</string>
+
+    <string name="action_synth_language">Synthesis language</string>
+    <string name="action_model">Model</string>
+    <string name="menu_value">%1$s: %2$s</string>
+    <string name="settings_section_chat">Conversation &amp; interface</string>
+    <string name="settings_default_language">Default synthesis language</string>
+    <string name="settings_default_language_desc">Used for new messages. The overflow menu can still switch it without leaving the chat.</string>
+    <string name="settings_auto_scroll">Auto-scroll to the newest line</string>
+    <string name="settings_auto_scroll_desc">Turn off to keep your reading position while later sentences are synthesized.</string>
+    <string name="settings_portrait_highlight">Highlight portrait while speaking</string>
+    <string name="settings_portrait_highlight_desc">Turn off to keep the background art at idle opacity.</string>
 </resources>

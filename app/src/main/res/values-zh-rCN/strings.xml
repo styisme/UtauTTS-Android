@@ -118,4 +118,15 @@
     <string name="action_clear_chat">清空对话</string>
     <string name="action_chat">对话模式</string>
     <string name="action_single">单句模式</string>
+
+    <string name="action_synth_language">合成语言</string>
+    <string name="action_model">模型</string>
+    <string name="menu_value">%1$s：%2$s</string>
+    <string name="settings_section_chat">对话与界面</string>
+    <string name="settings_default_language">默认合成语言</string>
+    <string name="settings_default_language_desc">用于新发送的消息；对话页二级菜单里也能临时切换，不必回设置。</string>
+    <string name="settings_auto_scroll">自动滚动到最新一句</string>
+    <string name="settings_auto_scroll_desc">关闭后合成后续句子时不会把你正在读的位置滚走。</string>
+    <string name="settings_portrait_highlight">朗读时提亮立绘</string>
+    <string name="settings_portrait_highlight_desc">关闭后背景立绘始终保持待机透明度。</string>
 </resources>

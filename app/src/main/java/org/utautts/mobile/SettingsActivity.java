@@ -1,6 +1,7 @@
 package org.utautts.mobile;
 
 import android.os.Bundle;
+import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -9,6 +10,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.slider.Slider;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 
 import java.util.Locale;
 
@@ -20,6 +22,11 @@ import java.util.Locale;
 public class SettingsActivity extends AppCompatActivity {
 
     private SynthSettings settings;
+    private AppPrefs appPrefs;
+
+    private MaterialAutoCompleteTextView languageInput;
+    private MaterialSwitch autoScrollSwitch;
+    private MaterialSwitch portraitHighlightSwitch;
 
     private Slider moraSlider;
     private Slider pauseSlider;
@@ -42,12 +49,36 @@ public class SettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_settings);
 
         settings = SynthSettings.load(this);
+        appPrefs = AppPrefs.load(this);
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationOnClickListener(new android.view.View.OnClickListener() {
             @Override
             public void onClick(android.view.View view) {
                 finish();
+            }
+        });
+
+        languageInput = findViewById(R.id.settings_language_input);
+        autoScrollSwitch = findViewById(R.id.switch_auto_scroll);
+        portraitHighlightSwitch = findViewById(R.id.switch_portrait_highlight);
+
+        String[] languageLabels = {
+                getString(R.string.synth_lang_auto),
+                getString(R.string.synth_lang_ja),
+                getString(R.string.synth_lang_zhja),
+                getString(R.string.synth_lang_en),
+                getString(R.string.synth_lang_zh)
+        };
+        languageInput.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, languageLabels));
+        int plan = Math.max(0, Math.min(appPrefs.plan, languageLabels.length - 1));
+        languageInput.setText(languageLabels[plan], false);
+        languageInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, android.view.View view,
+                                    int position, long id) {
+                appPrefs.plan = position;
             }
         });
 
@@ -99,6 +130,8 @@ public class SettingsActivity extends AppCompatActivity {
         pauseContextSwitch.setChecked(settings.pauseContext);
         timingWarpSwitch.setChecked(settings.timingWarp);
         microprosodySwitch.setChecked(settings.microprosody);
+        autoScrollSwitch.setChecked(appPrefs.autoScroll);
+        portraitHighlightSwitch.setChecked(appPrefs.portraitHighlight);
         updateLabels();
     }
 
@@ -127,6 +160,7 @@ public class SettingsActivity extends AppCompatActivity {
         super.onPause();
         readValues();
         settings.save(this);
+        appPrefs.save(this);
     }
 
     private static float clamp(float value, float min, float max) {
