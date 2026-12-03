@@ -6,7 +6,7 @@
 
 > A native Android port of [UtauTTS](https://github.com/yh2237/UtauTTS): the Go synthesis engine runs on-device — no Qt, no Termux, no external runtime.
 
-[![Version](https://img.shields.io/badge/version-1.8.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.9.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@ The build machine has no `/dev/kvm`, so **no on-device run was performed** — s
 
 ## 📦 Version & provenance
 
-Current: **v1.8.0** (`versionCode 10800`). Full history in [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.9.0** (`versionCode 10900`). Full history in [CHANGELOG.md](CHANGELOG.md).
 
 - Upstream: [yh2237/UtauTTS](https://github.com/yh2237/UtauTTS) (MIT).
 - v1.0.0 was a minimal port built by hand (`aapt2 + javac + d8 + apksigner`).
@@ -36,6 +36,11 @@ Current: **v1.8.0** (`versionCode 10800`). Full history in [CHANGELOG.md](CHANGE
 ---
 
 ## ✨ Features
+
+- **Export all audio (v1.9.0)** — the overflow menu synthesizes every card in order with each
+  card's own voicebank/language, inserts 160 ms gaps and merges them into one 16-bit WAV.
+  Edited cards keep their manual mora durations and pitch points; progress is shown while
+  synthesizing and the result is saved through the system file picker.
 
 - **Per-sentence editor (v1.8.0)** — long-press the voicebank avatar on a card (or choose
   *Edit sentence* from its menu) to open a dedicated editor with a piano roll, phoneme list and

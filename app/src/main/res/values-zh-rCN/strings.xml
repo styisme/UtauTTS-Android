@@ -102,6 +102,13 @@
     <string name="synth_lang_zhja">中文 → 日语假名</string>
     <string name="synth_lang_en">英语</string>
     <string name="synth_lang_zh">中文（zh-cvvc）</string>
+    <string name="action_export_audio">导出全部音频</string>
+    <string name="export_audio_empty">没有可导出的对话。</string>
+    <string name="export_audio_progress">正在合成第 %1$d/%2$d 段…</string>
+    <string name="export_audio_ready">合成完成，选择 WAV 保存位置。</string>
+    <string name="export_audio_done">已导出：%1$s</string>
+    <string name="export_audio_cancelled">已取消导出。</string>
+    <string name="export_audio_failed">导出失败：%1$s</string>
     <string name="action_export_ustx">导出 USTX</string>
     <string name="msg_exported">已导出：%1$s</string>
     <string name="err_export">导出失败：%1$s</string>

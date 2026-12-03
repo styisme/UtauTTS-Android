@@ -1,6 +1,8 @@
 package org.utautts.mobile;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -44,9 +46,17 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -71,6 +81,9 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQUEST_IMPORT_ZIP = 1002;
     private static final int REQUEST_IMPORT_TREE = 1003;
     private static final int REQUEST_EDIT_UTTERANCE = 1004;
+    private static final int REQUEST_EXPORT_AUDIO = 1005;
+    /** 合并导出时，句间留白，避免两句粘连。 */
+    private static final int EXPORT_GAP_MS = 160;
 
     /** 合成语言候选：0 自动，其余固定 language / phonemizer。 */
     private static final String[][] PLANS = {
@@ -107,6 +120,9 @@ public class ChatActivity extends AppCompatActivity {
     private boolean paused = false;
     private Card current;
     private Card editingCard;
+    private boolean exporting;
+    private File pendingExportFile;
+    private String pendingExportName = "utautts.wav";
     /** 立绘缓存：对话里可能有多条消息属于不同声库，切换时不能每次重新解码大图。 */
     private final Map<Integer, PortraitEntry> portraits = new LinkedHashMap<>();
     /** 卡片头像用的小图（按声库下标缓存，避免每次切声库都解码大图）。 */
@@ -267,6 +283,10 @@ public class ChatActivity extends AppCompatActivity {
         }
         if (id == R.id.action_language) {
             showLanguageDialog();
+            return true;
+        }
+        if (id == R.id.action_export_audio) {
+            exportConversationAudio();
             return true;
         }
         if (id == R.id.action_single) {
@@ -839,6 +859,427 @@ public class ChatActivity extends AppCompatActivity {
         intent.putExtra(UtteranceEditorActivity.EXTRA_PITCH_JSON, card.manualPitchJson);
         editingCard = card;
         startActivityForResult(intent, REQUEST_EDIT_UTTERANCE);
+    }
+
+    // ------------------------------------------------------------------
+    // 批量合成：按卡片顺序合成全部段落，合并成一个 WAV 后走 SAF 导出
+    // ------------------------------------------------------------------
+
+    private void exportConversationAudio() {
+        if (exporting) {
+            return;
+        }
+        if (engine == null || banks.isEmpty()) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        List<ExportItem> items = new ArrayList<>();
+        for (Card card : cards) {
+            if (card.text == null || card.text.trim().isEmpty()) {
+                continue;
+            }
+            String bank = card.bankId;
+            if (bank == null || bank.isEmpty()) {
+                bank = currentBankId();
+            }
+            if (bank == null || bank.isEmpty()) {
+                continue;
+            }
+            String[] plan = currentPlan(card.text);
+            boolean manual = card.manualPitchJson != null && !card.manualPitchJson.isEmpty()
+                    || card.moraDurations != null && card.moraDurations.length > 0;
+            if (manual) {
+                items.add(new ExportItem(card.text, card.reading, bank, plan[0], plan[1],
+                        card.moraDurations, card.manualPitchJson));
+                continue;
+            }
+            List<String> sentences = SentenceSplitter.split(card.text);
+            if (sentences.isEmpty()) {
+                sentences.add(card.text);
+            }
+            boolean single = sentences.size() == 1;
+            for (String sentence : sentences) {
+                String[] sentencePlan = currentPlan(sentence);
+                items.add(new ExportItem(sentence, single ? card.reading : "", bank,
+                        sentencePlan[0], sentencePlan[1], null, ""));
+            }
+        }
+        if (items.isEmpty()) {
+            Toast.makeText(this, R.string.export_audio_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        stopConversation();
+        exporting = true;
+        sendButton.setEnabled(false);
+        stopButton.setVisibility(View.GONE);
+        progress.setVisibility(View.VISIBLE);
+        progress.setIndeterminate(false);
+        progress.setProgressCompat(0, false);
+        setStatus(getString(R.string.export_audio_progress, 0, items.size()));
+
+        final JSONObject settingsJson;
+        try {
+            settingsJson = settings.toJson();
+        } catch (JSONException error) {
+            exporting = false;
+            progress.setVisibility(View.GONE);
+            sendButton.setEnabled(!banks.isEmpty());
+            setStatus(getString(R.string.export_audio_failed, messageOf(error)));
+            return;
+        }
+        final String modelId = currentModelId();
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                doExport(items, modelId, settingsJson);
+            }
+        });
+    }
+
+    private void doExport(List<ExportItem> items, String modelId, JSONObject settingsJson) {
+        File output = new File(chatAudioDir, "batch_export.wav");
+        RandomAccessFile out = null;
+        int sampleRate = 0;
+        int channels = 0;
+        long dataBytes = 0;
+        try {
+            out = new RandomAccessFile(output, "rw");
+            out.setLength(0);
+            writeDummyWavHeader(out);
+            for (int index = 0; index < items.size(); index++) {
+                ExportItem item = items.get(index);
+                File segment = new File(chatAudioDir, "batch_" + index + ".wav");
+                JSONObject request = new JSONObject();
+                request.put("text", item.text);
+                if (item.reading != null && !item.reading.isEmpty()) {
+                    request.put("reading", item.reading);
+                }
+                request.put("language", item.language);
+                request.put("phonemizer", item.phonemizer);
+                request.put("voicebank_id", item.bankId);
+                request.put("method", "waveform-synthesis");
+                request.put("output_path", segment.getAbsolutePath());
+                request.put("settings", settingsJson);
+                if (item.durations != null && item.durations.length > 0) {
+                    JSONArray durations = new JSONArray();
+                    for (int duration : item.durations) {
+                        durations.put(duration);
+                    }
+                    request.put("mora_durations_ms", durations);
+                }
+                if (item.pitchJson != null && !item.pitchJson.isEmpty()) {
+                    request.put("manual_pitch", new JSONObject(item.pitchJson));
+                }
+                if (modelId != null && !modelId.isEmpty()) {
+                    request.put("model_id", modelId);
+                }
+                JSONObject result = callOk("synthesize", request.toString())
+                        .getJSONObject("result");
+                File wav = new File(result.optString("output_path", segment.getAbsolutePath()));
+                WavClip clip = readWav(wav);
+                if (clip == null || clip.pcm.length == 0) {
+                    throw new IOException("empty WAV: " + wav);
+                }
+                if (sampleRate == 0) {
+                    sampleRate = clip.sampleRate;
+                    channels = clip.channels;
+                } else if (sampleRate != clip.sampleRate || channels != clip.channels) {
+                    throw new IOException("WAV format changed: "
+                            + clip.sampleRate + "Hz/" + clip.channels + "ch");
+                }
+                out.write(clip.pcm);
+                dataBytes += clip.pcm.length;
+                //noinspection ResultOfMethodCallIgnored
+                wav.delete();
+                final int done = index + 1;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        progress.setProgressCompat(done, true);
+                        setStatus(getString(R.string.export_audio_progress, done, items.size()));
+                    }
+                });
+                if (index + 1 < items.size()) {
+                    writeSilence(out, sampleRate, channels, EXPORT_GAP_MS);
+                    dataBytes += sampleRate * channels * 2L * EXPORT_GAP_MS / 1000L;
+                }
+            }
+            if (dataBytes <= 0) {
+                throw new IOException("nothing to export");
+            }
+            out.seek(0);
+            writeWavHeader(out, sampleRate, channels, dataBytes);
+            out.close();
+            out = null;
+            final File ready = output;
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    onExportReady(ready);
+                }
+            });
+        } catch (Throwable error) {
+            if (out != null) {
+                try {
+                    out.close();
+                } catch (IOException ignored) {
+                }
+            }
+            //noinspection ResultOfMethodCallIgnored
+            output.delete();
+            failExport(error);
+        }
+    }
+
+    private void onExportReady(File file) {
+        pendingExportFile = file;
+        pendingExportName = "utautts_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".wav";
+        progress.setVisibility(View.GONE);
+        setStatus(getString(R.string.export_audio_ready));
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("audio/wav");
+        intent.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+        try {
+            startActivityForResult(intent, REQUEST_EXPORT_AUDIO);
+        } catch (ActivityNotFoundException error) {
+            failExport(error);
+        }
+    }
+
+    private void writeExport(Uri target) {
+        final File source = pendingExportFile;
+        if (source == null || !source.isFile()) {
+            failExport(new IOException("export file is missing"));
+            return;
+        }
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                InputStream in = null;
+                OutputStream stream = null;
+                try {
+                    ContentResolver resolver = getContentResolver();
+                    stream = resolver.openOutputStream(target);
+                    if (stream == null) {
+                        throw new IOException("cannot open output");
+                    }
+                    in = new FileInputStream(source);
+                    byte[] buffer = new byte[1 << 16];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        stream.write(buffer, 0, read);
+                    }
+                    stream.flush();
+                    //noinspection ResultOfMethodCallIgnored
+                    source.delete();
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            finishExportSuccess();
+                        }
+                    });
+                } catch (Throwable error) {
+                    failExport(error);
+                } finally {
+                    closeQuietly(in);
+                    closeQuietly(stream);
+                }
+            }
+        });
+    }
+
+    private void finishExportSuccess() {
+        exporting = false;
+        pendingExportFile = null;
+        progress.setVisibility(View.GONE);
+        sendButton.setEnabled(!banks.isEmpty());
+        setStatus(getString(R.string.export_audio_done, pendingExportName));
+        Toast.makeText(this, getString(R.string.export_audio_done, pendingExportName),
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void cancelExport() {
+        exporting = false;
+        if (pendingExportFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            pendingExportFile.delete();
+            pendingExportFile = null;
+        }
+        progress.setVisibility(View.GONE);
+        sendButton.setEnabled(!banks.isEmpty());
+        setStatus(getString(R.string.export_audio_cancelled));
+    }
+
+    private void failExport(Throwable error) {
+        final String detail = messageOf(error);
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                exporting = false;
+                if (pendingExportFile != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    pendingExportFile.delete();
+                    pendingExportFile = null;
+                }
+                progress.setVisibility(View.GONE);
+                sendButton.setEnabled(!banks.isEmpty());
+                setStatus(getString(R.string.export_audio_failed, detail));
+                Toast.makeText(ChatActivity.this,
+                        getString(R.string.export_audio_failed, detail), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private static void closeQuietly(java.io.Closeable closeable) {
+        if (closeable == null) {
+            return;
+        }
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static final class ExportItem {
+        final String text;
+        final String reading;
+        final String bankId;
+        final String language;
+        final String phonemizer;
+        final int[] durations;
+        final String pitchJson;
+
+        ExportItem(String text, String reading, String bankId, String language, String phonemizer,
+                   int[] durations, String pitchJson) {
+            this.text = text;
+            this.reading = reading == null ? "" : reading;
+            this.bankId = bankId;
+            this.language = language;
+            this.phonemizer = phonemizer;
+            this.durations = durations == null ? null : durations.clone();
+            this.pitchJson = pitchJson == null ? "" : pitchJson;
+        }
+    }
+
+    private static final class WavClip {
+        final int sampleRate;
+        final int channels;
+        final byte[] pcm;
+
+        WavClip(int sampleRate, int channels, byte[] pcm) {
+            this.sampleRate = sampleRate;
+            this.channels = channels;
+            this.pcm = pcm;
+        }
+    }
+
+    /** 读取引擎输出的 WAV：只取 fmt 与 data，要求 16-bit PCM。 */
+    private static WavClip readWav(File file) throws IOException {
+        if (file == null || !file.isFile() || file.length() <= 0) {
+            return null;
+        }
+        byte[] all = new byte[(int) file.length()];
+        try (InputStream in = new FileInputStream(file)) {
+            int read = 0;
+            while (read < all.length) {
+                int count = in.read(all, read, all.length - read);
+                if (count < 0) {
+                    break;
+                }
+                read += count;
+            }
+            if (read < all.length) {
+                throw new IOException("short WAV: " + file);
+            }
+        }
+        int sampleRate = 0;
+        int channels = 0;
+        int bits = 0;
+        int format = 0;
+        byte[] pcm = null;
+        int position = 12;
+        while (position + 8 <= all.length) {
+            String id = new String(all, position, 4, java.nio.charset.StandardCharsets.US_ASCII);
+            int size = readLe32(all, position + 4);
+            int start = position + 8;
+            int end = Math.min(all.length, start + Math.max(0, size));
+            if ("fmt ".equals(id) && size >= 16) {
+                format = readLe16(all, start);
+                channels = readLe16(all, start + 2);
+                sampleRate = readLe32(all, start + 4);
+                bits = readLe16(all, start + 14);
+            } else if ("data".equals(id)) {
+                pcm = Arrays.copyOfRange(all, start, end);
+            }
+            position = start + Math.max(0, size) + (size & 1);
+        }
+        if (format != 1 || channels <= 0 || sampleRate <= 0 || bits != 16 || pcm == null) {
+            throw new IOException("unsupported WAV: fmt=" + format + " bits=" + bits);
+        }
+        return new WavClip(sampleRate, channels, pcm);
+    }
+
+    private static int readLe16(byte[] data, int offset) {
+        return (data[offset] & 0xFF) | ((data[offset + 1] & 0xFF) << 8);
+    }
+
+    private static int readLe32(byte[] data, int offset) {
+        return (data[offset] & 0xFF)
+                | ((data[offset + 1] & 0xFF) << 8)
+                | ((data[offset + 2] & 0xFF) << 16)
+                | ((data[offset + 3] & 0xFF) << 24);
+    }
+
+    private static void writeDummyWavHeader(RandomAccessFile out) throws IOException {
+        byte[] zeros = new byte[44];
+        out.write(zeros);
+    }
+
+    private static void writeWavHeader(RandomAccessFile out, int sampleRate, int channels,
+                                       long dataBytes) throws IOException {
+        int byteRate = sampleRate * channels * 2;
+        int blockAlign = channels * 2;
+        out.writeBytes("RIFF");
+        writeLe32(out, 36 + dataBytes);
+        out.writeBytes("WAVE");
+        out.writeBytes("fmt ");
+        writeLe32(out, 16);
+        writeLe16(out, 1);
+        writeLe16(out, channels);
+        writeLe32(out, sampleRate);
+        writeLe32(out, byteRate);
+        writeLe16(out, blockAlign);
+        writeLe16(out, 16);
+        out.writeBytes("data");
+        writeLe32(out, dataBytes);
+    }
+
+    private static void writeLe16(RandomAccessFile out, int value) throws IOException {
+        out.write(value & 0xFF);
+        out.write((value >> 8) & 0xFF);
+    }
+
+    private static void writeLe32(RandomAccessFile out, long value) throws IOException {
+        out.write((int) (value & 0xFF));
+        out.write((int) ((value >> 8) & 0xFF));
+        out.write((int) ((value >> 16) & 0xFF));
+        out.write((int) ((value >> 24) & 0xFF));
+    }
+
+    private static void writeSilence(RandomAccessFile out, int sampleRate, int channels,
+                                     int millis) throws IOException {
+        long bytes = (long) sampleRate * channels * 2L * millis / 1000L;
+        bytes -= bytes % (channels * 2L);
+        byte[] zeros = new byte[1024];
+        long left = bytes;
+        while (left > 0) {
+            int count = (int) Math.min(zeros.length, left);
+            out.write(zeros, 0, count);
+            left -= count;
+        }
     }
 
     private void replayCard(final Card card) {
@@ -1445,6 +1886,14 @@ public class ChatActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_EXPORT_AUDIO) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                writeExport(data.getData());
+            } else {
+                cancelExport();
+            }
+            return;
+        }
         if (resultCode != Activity.RESULT_OK || data == null) {
             return;
         }
@@ -1569,6 +2018,11 @@ public class ChatActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         stopConversation();
+        if (pendingExportFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            pendingExportFile.delete();
+            pendingExportFile = null;
+        }
         dismissImportProgress();
         for (PortraitEntry entry : portraits.values()) {
             if (entry.bitmap != null && !entry.bitmap.isRecycled()) {

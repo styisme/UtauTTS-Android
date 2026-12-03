@@ -102,6 +102,13 @@
     <string name="synth_lang_zhja">Chinese → Japanese kana</string>
     <string name="synth_lang_en">English</string>
     <string name="synth_lang_zh">Chinese (zh-cvvc)</string>
+    <string name="action_export_audio">Export all audio</string>
+    <string name="export_audio_empty">There are no messages to export.</string>
+    <string name="export_audio_progress">Synthesizing %1$d/%2$d…</string>
+    <string name="export_audio_ready">Synthesis complete. Choose where to save the WAV.</string>
+    <string name="export_audio_done">Exported: %1$s</string>
+    <string name="export_audio_cancelled">Export canceled.</string>
+    <string name="export_audio_failed">Export failed: %1$s</string>
     <string name="action_export_ustx">Export USTX</string>
     <string name="msg_exported">Exported: %1$s</string>
     <string name="err_export">Export failed: %1$s</string>

@@ -28,6 +28,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_export_audio"
+        android:title="@string/action_export_audio"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_single"
         android:title="@string/action_single"
         app:showAsAction="never" />
