@@ -229,3 +229,11 @@ docs/                      移植说明、使用指南、AI 披露、多语言�
 
 提交前请读 [CONTRIBUTING.md](CONTRIBUTING.md)。代码与文档以 [MIT](LICENSE) 发布；
 上游 UtauTTS 亦为 MIT，版权归原作者。
+
+上游原始协议与随附通知也已逐字副本放入本仓库：
+
+- [LICENSE-UPSTREAM](LICENSE-UPSTREAM)：上游 `LICENSE` 原文（MIT，Copyright (c) 2026 yh）
+- [LICENSE-SCOPE.md](LICENSE-SCOPE.md)：上游许可证适用范围（链接已指向 `LICENSE-UPSTREAM`）
+- [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：第三方组件通知
+- [licenses/](licenses/)：上游随附的各许可证全文
+- [docs/VOICEBANK_LICENSE.md](docs/VOICEBANK_LICENSE.md)：内置音源「足立レイ ver3.5.0」的原始使用条款入口
