@@ -12,6 +12,28 @@
 
 ---
 
+## [1.8.0] - 2026-12-03
+
+新增单句完整编辑页：从对话卡片左侧声库图标长按进入，改完回写这一句并整句合成。
+
+### Added
+- `UtteranceEditorActivity`：一句话的独立编辑页，包含正文与读音、钢琴卷帘、音素列表、参数信息、试听和保存。
+- 钢琴卷帘 `PianoRollView`：横轴时间、纵轴相对自动音高的 ±800 cent；上下拖动改音高（10 cent 吸附），左右拖动改时长（音符 20–1000 ms、停顿 20–3000 ms）。
+- 音素页按 `analyze` 返回的 `morae` 展示每个 mora 的 `consonant / vowel` 与时长；参数页显示声库、语言、音素器与音符数。
+- 编辑结果通过 `reading`、`mora_durations_ms`、`manual_pitch`（version 1 / offset / points）回传；存在手动数据时对话页整卡单次合成，不再二次自动断句。
+- 对话卡菜单新增「编辑句子」，与长按头像共用同一入口；卡片状态显示「已编辑 · 点朗读」。
+- 手动改正文会使旧的读音、逐 mora 时长与音高点位失效，避免 `manual_pitch` 的 mora 文本与正文不匹配。
+
+### Fixed
+- 编辑页重新解析正文时清空手动音高与时长，避免把上一句的 `points` 套到新读音上。
+
+### Known limits
+- 音素页目前只读；上游 `PhonemeEditor` 的 `unit_overrides` / oto 轨道 / 表达式轨道尚未移植。
+- 未接批量导出与 USTX 导出；编辑页等待后续版本。
+- 构建机无 KVM，编辑页手势、引擎 `analyze` / `synthesize` 与回写链路未真机验证。
+
+---
+
 ## [1.7.1] - 2026-12-03
 
 ### Fixed

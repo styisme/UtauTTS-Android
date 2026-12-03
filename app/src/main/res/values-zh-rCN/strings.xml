@@ -149,4 +149,40 @@
     <string name="settings_tts_open">打开系统 TTS 设置</string>
     <string name="settings_tts_empty">尚未检测到声库，请先打开 UtauTTS 完成首次初始化。</string>
     <string name="tts_engine_label">UtauTTS</string>
+
+    <string name="editor_title">编辑句子</string>
+    <string name="editor_text_required">正文不能为空</string>
+    <string name="editor_text">正文</string>
+    <string name="editor_reading_empty">读音：—</string>
+    <string name="editor_reading">读音：%1$s</string>
+    <string name="editor_tab_roll">钢琴卷帘</string>
+    <string name="editor_tab_phoneme">音素</string>
+    <string name="editor_tab_params">信息</string>
+    <string name="editor_no_selection">选择一个音符</string>
+    <string name="editor_selected">#%1$d · %2$s</string>
+    <string name="editor_selected_pause">#%1$d · 停顿</string>
+    <string name="editor_duration">时长</string>
+    <string name="editor_pitch">音高</string>
+    <string name="editor_roll_hint">上下拖动改音高，左右拖动改时长；长音符可以重叠。</string>
+    <string name="editor_phoneme_hint">辅音 / 元音由读音解析得到。改正文后点「重新解析」重新生成。</string>
+    <string name="editor_phoneme_row">#%1$d  %2$s
+%3$s + %4$s · %5$d ms</string>
+    <string name="editor_params">声库：%1$s
+语言：%2$s
+音素器：%3$s
+音符数：%4$d
+
+修改只保存在这一句。</string>
+    <string name="editor_reanalyze">重新解析正文</string>
+    <string name="editor_status_ready">就绪</string>
+    <string name="editor_status_analyzing">解析中…</string>
+    <string name="editor_status_synthesizing">合成中…</string>
+    <string name="editor_status_playing">播放中…</string>
+    <string name="editor_save">保存</string>
+    <string name="editor_play">试听</string>
+    <string name="editor_discard_title">放弃修改？</string>
+    <string name="editor_discard_message">正文已改动，重新解析会清空手动音高与时长。</string>
+    <string name="card_menu_edit">编辑句子</string>
+    <string name="chat_edited_in_editor">已编辑 · 点朗读</string>
+    <string name="editor_failed">失败：%1$s</string>
 </resources>

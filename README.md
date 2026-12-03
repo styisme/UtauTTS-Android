@@ -6,7 +6,7 @@
 
 > 把 [UtauTTS](https://github.com/yh2237/UtauTTS) 的 Go 合成引擎完整搬进 Android 的原生应用：离线运行，不需要 Qt、Termux 或任何外部运行时。
 
-[![Version](https://img.shields.io/badge/version-1.7.1-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.8.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -28,7 +28,7 @@
 
 ## 📦 版本与溯源
 
-当前版本：**v1.7.1**（`versionCode 10701`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：**v1.8.0**（`versionCode 10800`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 - **上游**：[yh2237/UtauTTS](https://github.com/yh2237/UtauTTS)（MIT）。Go 引擎、WORLD、Open JTalk、音源与模型均来自上游/官方发行包。
 - **v1.0.0**：最小可用移植。手工 `aapt2 + javac + d8 + apksigner` 构建，单个 Spinner + 文本框的极简界面。
@@ -46,6 +46,12 @@
 - 朗读气泡显示读音与「合成中 / 朗读中 / 点击重播」，点气泡可单独重播。
 - **背景显示当前声库立绘**：朗读时提亮并轻微放大，读完恢复半透明；底部显示声库名（参考 OpenUtau）。
 - 顶部三个选择器保留：音源 / 合成语言 / 模型；菜单可清空对话、进入单句模式。
+
+### ✏️ 单句编辑页（v1.8.0）
+- **长按对话卡片左侧的声库图标**（或卡片菜单「编辑句子」）进入这一句的独立编辑页。
+- 钢琴卷帘里上下拖动改音高（±800 cent、10 cent 吸附），左右拖动改时长（音符 20–1000 ms、停顿 20–3000 ms）。
+- 音素页展示引擎解析出的辅音 / 元音与逐 mora 时长；保存后按整句合成，手动点位不会因二次断句错位。
+- 试听与保存都走同一引擎，改正文会重新解析并清空旧的手动音高。
 
 ### 🔊 Android TTS（v1.7.0）
 - 在系统「文字转语音」里把 UtauTTS 设为引擎后，其它应用可直接调用 `TextToSpeech.speak()`。

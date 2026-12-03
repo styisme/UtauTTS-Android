@@ -70,6 +70,7 @@ import java.util.concurrent.Executors;
 public class ChatActivity extends AppCompatActivity {
     private static final int REQUEST_IMPORT_ZIP = 1002;
     private static final int REQUEST_IMPORT_TREE = 1003;
+    private static final int REQUEST_EDIT_UTTERANCE = 1004;
 
     /** 合成语言候选：0 自动，其余固定 language / phonemizer。 */
     private static final String[][] PLANS = {
@@ -104,6 +105,7 @@ public class ChatActivity extends AppCompatActivity {
     /** onPause 后合成结果仍会回到主线程，此时不应再起播。 */
     private boolean paused = false;
     private Card current;
+    private Card editingCard;
     /** 立绘缓存：对话里可能有多条消息属于不同声库，切换时不能每次重新解码大图。 */
     private final Map<Integer, PortraitEntry> portraits = new LinkedHashMap<>();
     /** 卡片头像用的小图（按声库下标缓存，避免每次切声库都解码大图）。 */
@@ -138,6 +140,9 @@ public class ChatActivity extends AppCompatActivity {
         String bankId;
         String bankName;
         int bankIndex;
+        String reading = "";
+        int[] moraDurations = new int[0];
+        String manualPitchJson = "";
         final View root;
         final TextInputEditText body;
         final TextView status;
@@ -476,6 +481,10 @@ public class ChatActivity extends AppCompatActivity {
                     return;
                 }
                 card.text = value;
+                // 手动改正文后，旧读音/逐 mora 时长/音高点位全部失效
+                card.reading = "";
+                card.moraDurations = new int[0];
+                card.manualPitchJson = "";
                 card.revision++;
                 card.dirty = true;
                 if (!card.syncing) {
@@ -495,6 +504,13 @@ public class ChatActivity extends AppCompatActivity {
             @Override
             public void onClick(View view) {
                 showCardMenu(card);
+            }
+        });
+        avatar.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View view) {
+                openEditor(card);
+                return true;
             }
         });
 
@@ -525,6 +541,7 @@ public class ChatActivity extends AppCompatActivity {
     /** 卡片右上角的二级菜单：重读 / 上移 / 下移 / 删除。 */
     private void showCardMenu(final Card card) {
         PopupMenu popup = new PopupMenu(this, card.menu);
+        popup.getMenu().add(0, 5, 0, R.string.card_menu_edit);
         popup.getMenu().add(0, 1, 1, R.string.card_replay);
         popup.getMenu().add(0, 2, 2, R.string.card_move_up);
         popup.getMenu().add(0, 3, 3, R.string.card_move_down);
@@ -624,7 +641,13 @@ public class ChatActivity extends AppCompatActivity {
         stopButton.setVisibility(View.VISIBLE);
         progress.setVisibility(View.VISIBLE);
         card.sentences.clear();
-        card.sentences.addAll(SentenceSplitter.split(card.text));
+        if (card.manualPitchJson != null && !card.manualPitchJson.isEmpty()
+                || card.moraDurations != null && card.moraDurations.length > 0) {
+            // 编辑过音高/时长的卡片必须整句合成，手动点的位置才对得上
+            card.sentences.add(card.text);
+        } else {
+            card.sentences.addAll(SentenceSplitter.split(card.text));
+        }
         card.sentenceIndex = 0;
         card.syncing = true;
         card.dirty = false;
@@ -663,12 +686,27 @@ public class ChatActivity extends AppCompatActivity {
                     JSONObject request = new JSONObject();
                     String[] plan = currentPlan(sentence);
                     request.put("text", sentence);
+                    boolean wholeCard = card.sentences.size() == 1
+                            && sentence.equals(card.text);
+                    if (wholeCard && card.reading != null && !card.reading.isEmpty()) {
+                        request.put("reading", card.reading);
+                    }
                     request.put("language", plan[0]);
                     request.put("phonemizer", plan[1]);
                     request.put("voicebank_id", card.bankId);
                     request.put("method", "waveform-synthesis");
                     request.put("output_path", output.getAbsolutePath());
                     request.put("settings", settings.toJson());
+                    if (card.moraDurations != null && card.moraDurations.length > 0) {
+                        JSONArray durations = new JSONArray();
+                        for (int duration : card.moraDurations) {
+                            durations.put(duration);
+                        }
+                        request.put("mora_durations_ms", durations);
+                    }
+                    if (card.manualPitchJson != null && !card.manualPitchJson.isEmpty()) {
+                        request.put("manual_pitch", new JSONObject(card.manualPitchJson));
+                    }
                     String modelId = currentModelId();
                     if (modelId != null) {
                         request.put("model_id", modelId);
@@ -778,6 +816,29 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     /** 点卡片上的朗读，或卡片菜单里的重读：停掉队列，只重读这一张。 */
+    /** 长按卡片头像或卡片菜单：进入这句的完整编辑页。 */
+    private void openEditor(Card card) {
+        if (card == null) {
+            return;
+        }
+        Intent intent = new Intent(this, UtteranceEditorActivity.class);
+        String[] plan = currentPlan(card.text);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_TEXT, card.text);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_READING, card.reading);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_BANK_ID, card.bankId);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_BANK_NAME, card.bankName);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_LANGUAGE, plan[0]);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_PHONEMIZER, plan[1]);
+        String model = currentModelId();
+        intent.putExtra(UtteranceEditorActivity.EXTRA_MODEL_ID, model == null ? "" : model);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_DURATIONS, card.moraDurations);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_DURATIONS_EDITED,
+                card.moraDurations != null && card.moraDurations.length > 0);
+        intent.putExtra(UtteranceEditorActivity.EXTRA_PITCH_JSON, card.manualPitchJson);
+        editingCard = card;
+        startActivityForResult(intent, REQUEST_EDIT_UTTERANCE);
+    }
+
     private void replayCard(final Card card) {
         if (card.text == null || card.text.trim().isEmpty()) {
             return;
@@ -1351,10 +1412,42 @@ public class ChatActivity extends AppCompatActivity {
         });
     }
 
+    private void applyEditorResult(Intent data) {
+        Card card = editingCard;
+        editingCard = null;
+        if (card == null) {
+            return;
+        }
+        if (current == card) {
+            stopConversation();
+        }
+        String newText = data.getStringExtra(UtteranceEditorActivity.EXTRA_TEXT);
+        if (newText != null) {
+            card.text = newText;
+            card.body.setText(newText);
+        }
+        card.reading = data.getStringExtra(UtteranceEditorActivity.EXTRA_READING);
+        if (card.reading == null) {
+            card.reading = "";
+        }
+        int[] durations = data.getIntArrayExtra(UtteranceEditorActivity.EXTRA_DURATIONS);
+        card.moraDurations = durations == null ? new int[0] : durations;
+        String pitch = data.getStringExtra(UtteranceEditorActivity.EXTRA_PITCH_JSON);
+        card.manualPitchJson = pitch == null ? "" : pitch;
+        card.revision++;
+        card.currentWav = null;
+        card.dirty = true;
+        card.status.setText(R.string.chat_edited_in_editor);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != Activity.RESULT_OK || data == null) {
+            return;
+        }
+        if (requestCode == REQUEST_EDIT_UTTERANCE) {
+            applyEditorResult(data);
             return;
         }
         Uri uri = data.getData();

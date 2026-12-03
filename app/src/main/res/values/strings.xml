@@ -149,4 +149,40 @@
     <string name="settings_tts_open">Open system TTS settings</string>
     <string name="settings_tts_empty">No voicebank detected yet. Open UtauTTS once to finish setup.</string>
     <string name="tts_engine_label">UtauTTS</string>
+
+    <string name="editor_title">Edit sentence</string>
+    <string name="editor_text_required">Text cannot be empty</string>
+    <string name="editor_text">Text</string>
+    <string name="editor_reading_empty">Reading: —</string>
+    <string name="editor_reading">Reading: %1$s</string>
+    <string name="editor_tab_roll">Piano roll</string>
+    <string name="editor_tab_phoneme">Phonemes</string>
+    <string name="editor_tab_params">Info</string>
+    <string name="editor_no_selection">Select a note</string>
+    <string name="editor_selected">#%1$d · %2$s</string>
+    <string name="editor_selected_pause">#%1$d · pause</string>
+    <string name="editor_duration">Length</string>
+    <string name="editor_pitch">Pitch</string>
+    <string name="editor_roll_hint">Drag up/down to change pitch, left/right to change length. Long notes may overlap.</string>
+    <string name="editor_phoneme_hint">Consonant / vowel are derived from the reading. Edit the text and tap re-analyze to regenerate.</string>
+    <string name="editor_phoneme_row">#%1$d  %2$s
+%3$s + %4$s · %5$d ms</string>
+    <string name="editor_params">Voicebank: %1$s
+Language: %2$s
+Phonemizer: %3$s
+Notes: %4$d
+
+Edits are stored with this sentence only.</string>
+    <string name="editor_reanalyze">Re-analyze text</string>
+    <string name="editor_status_ready">Ready</string>
+    <string name="editor_status_analyzing">Analyzing…</string>
+    <string name="editor_status_synthesizing">Synthesizing…</string>
+    <string name="editor_status_playing">Playing…</string>
+    <string name="editor_save">Save</string>
+    <string name="editor_play">Preview</string>
+    <string name="editor_discard_title">Discard edits?</string>
+    <string name="editor_discard_message">Text changed. Re-analyzing will reset manual pitch and length.</string>
+    <string name="card_menu_edit">Edit sentence</string>
+    <string name="chat_edited_in_editor">Edited · tap Read</string>
+    <string name="editor_failed">Failed: %1$s</string>
 </resources>

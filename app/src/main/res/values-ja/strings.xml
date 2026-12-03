@@ -149,4 +149,40 @@
     <string name="settings_tts_open">システムの TTS 設定を開く</string>
     <string name="settings_tts_empty">声庫が見つかりません。先に UtauTTS を一度開いて初期化してください。</string>
     <string name="tts_engine_label">UtauTTS</string>
+
+    <string name="editor_title">文を編集</string>
+    <string name="editor_text_required">本文を入力してください</string>
+    <string name="editor_text">本文</string>
+    <string name="editor_reading_empty">読み：—</string>
+    <string name="editor_reading">読み：%1$s</string>
+    <string name="editor_tab_roll">ピアノロール</string>
+    <string name="editor_tab_phoneme">音素</string>
+    <string name="editor_tab_params">情報</string>
+    <string name="editor_no_selection">音符を選択</string>
+    <string name="editor_selected">#%1$d · %2$s</string>
+    <string name="editor_selected_pause">#%1$d · 休止</string>
+    <string name="editor_duration">長さ</string>
+    <string name="editor_pitch">ピッチ</string>
+    <string name="editor_roll_hint">上下でピッチ、左右で長さを変更。音符は重なっても構いません。</string>
+    <string name="editor_phoneme_hint">子音 / 母音は読みから解析されます。本文を変えたら「再解析」を押してください。</string>
+    <string name="editor_phoneme_row">#%1$d  %2$s
+%3$s + %4$s · %5$d ms</string>
+    <string name="editor_params">声庫：%1$s
+言語：%2$s
+音素化：%3$s
+音符数：%4$d
+
+編集内容はこの文だけに保存されます。</string>
+    <string name="editor_reanalyze">本文を再解析</string>
+    <string name="editor_status_ready">準備完了</string>
+    <string name="editor_status_analyzing">解析中…</string>
+    <string name="editor_status_synthesizing">合成中…</string>
+    <string name="editor_status_playing">再生中…</string>
+    <string name="editor_save">保存</string>
+    <string name="editor_play">試聴</string>
+    <string name="editor_discard_title">編集を破棄？</string>
+    <string name="editor_discard_message">本文が変更されています。再解析すると手動ピッチと長さはリセットされます。</string>
+    <string name="card_menu_edit">文を編集</string>
+    <string name="chat_edited_in_editor">編集済み · 朗読を押す</string>
+    <string name="editor_failed">失敗：%1$s</string>
 </resources>

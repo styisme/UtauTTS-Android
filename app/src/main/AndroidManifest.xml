@@ -48,6 +48,11 @@
                 android:resource="@xml/tts_engine" />
         </service>
 
+        <activity
+            android:name=".UtteranceEditorActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- exported=true：系统 TTS 设置的“引擎设置”入口需要从 Settings 拉起本页 -->
         <activity
             android:name=".SettingsActivity"
