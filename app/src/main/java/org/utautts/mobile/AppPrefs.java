@@ -16,6 +16,8 @@ public final class AppPrefs {
     public int plan = 0;
     /** 默认模型 id，空串表示引擎默认（列表第一项）。 */
     public String modelId = "";
+    /** Android TTS 服务使用的声库目录名；空串表示引擎返回的第一个声库。 */
+    public String ttsBankId = "";
     /** 合成/朗读时自动滚到底部。 */
     public boolean autoScroll = true;
     /** 朗读时提亮并轻微放大立绘。 */
@@ -26,6 +28,7 @@ public final class AppPrefs {
         SharedPreferences store = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         prefs.plan = store.getInt("plan", 0);
         prefs.modelId = store.getString("model_id", "");
+        prefs.ttsBankId = store.getString("tts_bank_id", "");
         prefs.autoScroll = store.getBoolean("auto_scroll", true);
         prefs.portraitHighlight = store.getBoolean("portrait_highlight", true);
         return prefs;
@@ -36,6 +39,7 @@ public final class AppPrefs {
                 .edit()
                 .putInt("plan", plan)
                 .putString("model_id", modelId)
+                .putString("tts_bank_id", ttsBankId)
                 .putBoolean("auto_scroll", autoScroll)
                 .putBoolean("portrait_highlight", portraitHighlight)
                 .apply();

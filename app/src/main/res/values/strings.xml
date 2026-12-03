@@ -142,4 +142,11 @@
     <string name="card_delete">Delete</string>
     <string name="card_progress_synth">%1$d/%2$d synthesizing…</string>
     <string name="card_progress_speak">%1$d/%2$d speaking…</string>
+
+    <string name="settings_section_tts">Android TTS</string>
+    <string name="settings_tts_bank">TTS voicebank</string>
+    <string name="settings_tts_bank_desc">Used when other apps call the system Text-to-Speech engine. No restart needed after switching.</string>
+    <string name="settings_tts_open">Open system TTS settings</string>
+    <string name="settings_tts_empty">No voicebank detected yet. Open UtauTTS once to finish setup.</string>
+    <string name="tts_engine_label">UtauTTS</string>
 </resources>

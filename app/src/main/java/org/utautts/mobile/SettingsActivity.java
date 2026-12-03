@@ -1,6 +1,8 @@
 package org.utautts.mobile;
 
+import android.content.Intent;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
@@ -12,6 +14,7 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.slider.Slider;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -25,6 +28,7 @@ public class SettingsActivity extends AppCompatActivity {
     private AppPrefs appPrefs;
 
     private MaterialAutoCompleteTextView languageInput;
+    private MaterialAutoCompleteTextView ttsBankInput;
     private MaterialSwitch autoScrollSwitch;
     private MaterialSwitch portraitHighlightSwitch;
 
@@ -60,6 +64,7 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         languageInput = findViewById(R.id.settings_language_input);
+        ttsBankInput = findViewById(R.id.settings_tts_bank_input);
         autoScrollSwitch = findViewById(R.id.switch_auto_scroll);
         portraitHighlightSwitch = findViewById(R.id.switch_portrait_highlight);
 
@@ -81,6 +86,8 @@ public class SettingsActivity extends AppCompatActivity {
                 appPrefs.plan = position;
             }
         });
+
+        setupTtsVoicebank();
 
         moraSlider = findViewById(R.id.slider_mora);
         pauseSlider = findViewById(R.id.slider_pause);
@@ -116,6 +123,53 @@ public class SettingsActivity extends AppCompatActivity {
                 settings.reset();
                 applyValues();
                 settings.save(SettingsActivity.this);
+            }
+        });
+    }
+
+    /** Android TTS 声库：只列 files/data/voice 下实际存在的目录。 */
+    private void setupTtsVoicebank() {
+        List<VoicebankCatalog.Bank> catalog = VoicebankCatalog.list(this);
+        if (catalog.isEmpty()) {
+            ttsBankInput.setText(getString(R.string.settings_tts_empty), false);
+            ttsBankInput.setEnabled(false);
+        } else {
+            String[] labels = new String[catalog.size()];
+            for (int index = 0; index < catalog.size(); index++) {
+                labels[index] = catalog.get(index).name;
+            }
+            ttsBankInput.setAdapter(new ArrayAdapter<>(this,
+                    android.R.layout.simple_list_item_1, labels));
+            int selected = 0;
+            if (appPrefs.ttsBankId != null && !appPrefs.ttsBankId.isEmpty()) {
+                for (int index = 0; index < catalog.size(); index++) {
+                    if (appPrefs.ttsBankId.equals(catalog.get(index).id)) {
+                        selected = index;
+                        break;
+                    }
+                }
+            }
+            ttsBankInput.setText(labels[selected], false);
+            appPrefs.ttsBankId = catalog.get(selected).id;
+            final List<VoicebankCatalog.Bank> banks = catalog;
+            ttsBankInput.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+                @Override
+                public void onItemClick(android.widget.AdapterView<?> parent, android.view.View view,
+                                        int position, long id) {
+                    appPrefs.ttsBankId = banks.get(position).id;
+                    appPrefs.save(SettingsActivity.this);
+                }
+            });
+        }
+
+        findViewById(R.id.button_tts_settings).setOnClickListener(new android.view.View.OnClickListener() {
+            @Override
+            public void onClick(android.view.View view) {
+                try {
+                    startActivity(new Intent("com.android.settings.TTS_SETTINGS"));
+                } catch (Exception ignored) {
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+                }
             }
         });
     }

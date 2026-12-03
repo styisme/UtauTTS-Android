@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 系统 TTS 设置里点 UtauTTS 的“设置”时跳到本应用设置页 -->
+<tts-engine xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="org.utautts.mobile.SettingsActivity" />

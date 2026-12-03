@@ -12,6 +12,21 @@
 
 ---
 
+## [1.7.0] - 2026-12-03
+
+新增 Android 系统 TTS 引擎支持：UtauTTS 可以被其它应用选中为文字转语音引擎。
+
+### Added
+- `TtsService`：实现 `TextToSpeechService`，把系统送来的文本按句切分（引擎单次上限 500 字符）后调用 Go 引擎合成，再把 WAV 的 `fmt `/`data` 块解析成 PCM 16-bit，经 `SynthesisCallback` 流式交给系统播放。
+- Manifest 注册 `android.intent.action.TTS_SERVICE` 服务、`BIND_TTS_SERVICE` 权限与 `res/xml/tts_engine.xml`，系统「文字转语音」列表可直接看到 UtauTTS。
+- 设置页新增「Android TTS」卡片：选择 TTS 声库、跳转系统 TTS 设置；声库切换即时生效，无需重启。
+- `AppPrefs.ttsBankId` 持久化 TTS 声库；未设置时回退引擎返回的第一个声库。
+- 首次绑定引擎时后台预热 `data.zip` 解压，避免第一次 `speak()` 长时间卡住。
+- 语言按系统请求映射：`jpn→ja/ja-kana`、`zho→zh/zh-cvvc`、`eng→en/en-arpasing`，请求未带语言时按文字检测。
+- 真机回归待办：系统 TTS 设置中启用、第三方应用 `speak()`、长文本切批、WAV 采样率/声道兼容性。
+
+---
+
 ## [Unreleased]
 
 ### Planned

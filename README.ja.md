@@ -7,7 +7,7 @@
 > [UtauTTS](https://github.com/yh2237/UtauTTS) の Go 合成エンジンを Android ネイティブアプリへ移植。
 > Qt・Termux・外部ランタイム不要で、端末内だけでオフライン合成します。
 
-[![Version](https://img.shields.io/badge/version-1.6.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.7.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@
 
 ## 📦 バージョンと由来
 
-現在：**v1.6.0**（`versionCode 10600`）。履歴は [CHANGELOG.md](CHANGELOG.md)。
+現在：**v1.7.0**（`versionCode 10700`）。履歴は [CHANGELOG.md](CHANGELOG.md)。
 
 - 上流：[yh2237/UtauTTS](https://github.com/yh2237/UtauTTS)（MIT）。
 - v1.0.0 は手作業ビルド（`aapt2 + javac + d8 + apksigner`）の最小移植。
@@ -36,6 +36,9 @@
 ---
 
 ## ✨ 機能
+
+- **Android TTS エンジン（v1.7.0）** — システムの「音声合成」で UtauTTS を選ぶと、他のアプリから
+  `TextToSpeech.speak()` で読み上げできます。TTS 用声庫はアプリ設定で選択（再起動不要）。
 
 - **Material Design 3**：Material3 DayNight テーマ、Android 12+ のダイナミックカラー、
   カード／Exposed Dropdown／TextField／Tonal・Filled ボタン／Slider・Switch。

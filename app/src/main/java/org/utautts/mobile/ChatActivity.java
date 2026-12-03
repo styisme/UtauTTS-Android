@@ -44,13 +44,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -60,8 +55,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * 对话式主界面。
@@ -75,9 +68,6 @@ import java.util.zip.ZipInputStream;
  * 避免 Go 侧同时进入两次合成。
  */
 public class ChatActivity extends AppCompatActivity {
-    private static final String ASSET_ZIP = "data.zip";
-    private static final String DATA_VERSION = "1";
-    private static final String VERSION_MARKER = "data-version.txt";
     private static final int REQUEST_IMPORT_ZIP = 1002;
     private static final int REQUEST_IMPORT_TREE = 1003;
 
@@ -325,18 +315,28 @@ public class ChatActivity extends AppCompatActivity {
 
     private void initialize() {
         try {
-            dataDir = new File(getFilesDir(), "data");
-            voiceDir = new File(dataDir, "voice");
+            dataDir = EngineRuntime.dataDir(this);
+            voiceDir = EngineRuntime.voiceDir(this);
             chatAudioDir = new File(getCacheDir(), "chat");
             if (!chatAudioDir.isDirectory() && !chatAudioDir.mkdirs()) {
                 throw new IOException("cannot create " + chatAudioDir);
             }
-            if (!new File(dataDir, VERSION_MARKER).isFile()) {
+            if (!EngineRuntime.isReady(this)) {
                 setStatus(getString(R.string.status_extract));
-                extractAssets();
+                EngineRuntime.ensureData(this, new EngineRuntime.Listener() {
+                    @Override
+                    public void onFiles(final int count) {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                setStatus(getString(R.string.status_extract_count, count, 0));
+                            }
+                        });
+                    }
+                });
             }
             setStatus(getString(R.string.status_engine));
-            engine = new Engine(buildConfig().toString());
+            engine = new Engine(EngineRuntime.buildConfig(this).toString());
             JSONObject list = callOk("voicebanks", null).getJSONObject("result");
             applyVoicebanks(list);
             applyModels(callOk("models", null).getJSONObject("result"));
@@ -354,75 +354,6 @@ public class ChatActivity extends AppCompatActivity {
             });
         } catch (Throwable error) {
             fail(getString(R.string.status_not_ready), error);
-        }
-    }
-
-    private JSONObject buildConfig() throws JSONException {
-        JSONObject config = new JSONObject();
-        config.put("voice_dir", voiceDir.getAbsolutePath());
-        config.put("openjtalk_dictionary",
-                new File(dataDir, "runtime/open_jtalk_dic_utf_8-1.11").getAbsolutePath());
-        config.put("openjtalk_path", new File(getApplicationInfo().nativeLibraryDir,
-                "libutautts-openjtalk-engine.so").getAbsolutePath());
-        config.put("world_engine_path", new File(getApplicationInfo().nativeLibraryDir,
-                "libutautts-world-engine.so").getAbsolutePath());
-        JSONArray modelDirs = new JSONArray();
-        modelDirs.put(new File(dataDir, "models").getAbsolutePath());
-        config.put("model_directories", modelDirs);
-        config.put("temp_dir", new File(getCacheDir(), "tmp").getAbsolutePath());
-        config.put("cache_dir", getCacheDir().getAbsolutePath());
-        return config;
-    }
-
-    private void extractAssets() throws Exception {
-        File staging = new File(getFilesDir(), "data.tmp");
-        deleteRecursively(staging);
-        if (!staging.mkdirs()) {
-            throw new IOException("cannot create " + staging);
-        }
-        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(
-                getAssets().open(ASSET_ZIP), 1 << 16))) {
-            byte[] buffer = new byte[1 << 16];
-            ZipEntry entry;
-            int files = 0;
-            while ((entry = zip.getNextEntry()) != null) {
-                String name = entry.getName();
-                if (name.contains("..")) {
-                    continue;
-                }
-                File target = new File(staging, name);
-                if (entry.isDirectory()) {
-                    target.mkdirs();
-                    continue;
-                }
-                File parent = target.getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                    throw new IOException("mkdirs failed: " + parent);
-                }
-                try (OutputStream out = new FileOutputStream(target)) {
-                    int read;
-                    while ((read = zip.read(buffer)) > 0) {
-                        out.write(buffer, 0, read);
-                    }
-                }
-                files++;
-                if (files % 200 == 0) {
-                    final int count = files;
-                    main.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            setStatus(getString(R.string.status_extract_count, count, 0));
-                        }
-                    });
-                }
-            }
-        }
-        deleteRecursively(dataDir);
-        if (!staging.renameTo(dataDir)) {
-            throw new IOException("cannot place data directory");
-        }
-        try (FileOutputStream marker = new FileOutputStream(new File(dataDir, VERSION_MARKER))) {
-            marker.write(DATA_VERSION.getBytes("UTF-8"));
         }
     }
 

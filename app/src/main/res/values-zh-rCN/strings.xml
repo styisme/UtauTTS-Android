@@ -142,4 +142,11 @@
     <string name="card_delete">删除</string>
     <string name="card_progress_synth">%1$d/%2$d 合成中…</string>
     <string name="card_progress_speak">%1$d/%2$d 朗读中…</string>
+
+    <string name="settings_section_tts">Android TTS</string>
+    <string name="settings_tts_bank">TTS 声库</string>
+    <string name="settings_tts_bank_desc">系统或其他应用调用文字转语音时使用这个声库，切换后无需重启。</string>
+    <string name="settings_tts_open">打开系统 TTS 设置</string>
+    <string name="settings_tts_empty">尚未检测到声库，请先打开 UtauTTS 完成首次初始化。</string>
+    <string name="tts_engine_label">UtauTTS</string>
 </resources>

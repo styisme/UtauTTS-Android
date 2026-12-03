@@ -6,7 +6,7 @@
 
 > A native Android port of [UtauTTS](https://github.com/yh2237/UtauTTS): the Go synthesis engine runs on-device — no Qt, no Termux, no external runtime.
 
-[![Version](https://img.shields.io/badge/version-1.6.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.7.0-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@ The build machine has no `/dev/kvm`, so **no on-device run was performed** — s
 
 ## 📦 Version & provenance
 
-Current: **v1.6.0** (`versionCode 10600`). Full history in [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.7.0** (`versionCode 10700`). Full history in [CHANGELOG.md](CHANGELOG.md).
 
 - Upstream: [yh2237/UtauTTS](https://github.com/yh2237/UtauTTS) (MIT).
 - v1.0.0 was a minimal port built by hand (`aapt2 + javac + d8 + apksigner`).
@@ -36,6 +36,10 @@ Current: **v1.6.0** (`versionCode 10600`). Full history in [CHANGELOG.md](CHANGE
 ---
 
 ## ✨ Features
+
+- **Android TTS engine (v1.7.0)** — select UtauTTS in the system Text-to-Speech settings and other
+  apps can call `TextToSpeech.speak()`. Pick the TTS voicebank in app settings (takes effect without
+  restart); long text is split by sentence under the engine's 500-rune limit and streamed as 16-bit PCM.
 
 - **Material Design 3** — Material3 DayNight theme, dynamic color on Android 12+, cards,
   exposed dropdown, text fields, tonal/filled buttons, slider/switch settings.

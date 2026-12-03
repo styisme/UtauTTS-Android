@@ -34,9 +34,24 @@
             android:parentActivityName=".ChatActivity"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- Android TTS 引擎：系统设置里选中 UtauTTS 后，其它应用可直接 speak -->
+        <service
+            android:name=".TtsService"
+            android:exported="true"
+            android:label="@string/tts_engine_label"
+            android:permission="android.permission.BIND_TTS_SERVICE">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech.tts"
+                android:resource="@xml/tts_engine" />
+        </service>
+
+        <!-- exported=true：系统 TTS 设置的“引擎设置”入口需要从 Settings 拉起本页 -->
         <activity
             android:name=".SettingsActivity"
-            android:exported="false"
+            android:exported="true"
             android:parentActivityName=".ChatActivity"
             android:label="@string/settings_title" />
 

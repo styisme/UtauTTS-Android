@@ -142,4 +142,11 @@
     <string name="card_delete">削除</string>
     <string name="card_progress_synth">%1$d/%2$d 合成中…</string>
     <string name="card_progress_speak">%1$d/%2$d 再生中…</string>
+
+    <string name="settings_section_tts">Android TTS</string>
+    <string name="settings_tts_bank">TTS 声庫</string>
+    <string name="settings_tts_bank_desc">他のアプリがシステムの音声合成を呼び出したときに使う声庫。切り替え後は再起動不要です。</string>
+    <string name="settings_tts_open">システムの TTS 設定を開く</string>
+    <string name="settings_tts_empty">声庫が見つかりません。先に UtauTTS を一度開いて初期化してください。</string>
+    <string name="tts_engine_label">UtauTTS</string>
 </resources>
