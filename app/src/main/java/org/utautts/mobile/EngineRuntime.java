@@ -120,6 +120,49 @@ public final class EngineRuntime {
         return config;
     }
 
+    // ------------------------------------------------------------------
+    // 共享引擎：对话页与编辑页共用一个实例，避免两份模型/词典同时驻留
+    // ------------------------------------------------------------------
+
+    private static final Object ENGINE_LOCK = new Object();
+    private static final Object CALL_LOCK = new Object();
+    private static Engine sharedEngine;
+    private static int sharedRefs;
+
+    public static Engine acquire(Context context) throws Exception {
+        synchronized (ENGINE_LOCK) {
+            ensureData(context, null);
+            if (sharedEngine == null) {
+                sharedEngine = new Engine(buildConfig(context).toString());
+            }
+            sharedRefs++;
+            return sharedEngine;
+        }
+    }
+
+    public static void release() {
+        Engine closing = null;
+        synchronized (ENGINE_LOCK) {
+            if (sharedRefs > 0) {
+                sharedRefs--;
+            }
+            if (sharedRefs == 0 && sharedEngine != null) {
+                closing = sharedEngine;
+                sharedEngine = null;
+            }
+        }
+        if (closing != null) {
+            closing.close();
+        }
+    }
+
+    /** Go 引擎不是并发安全的，所有 Activity 的调用都串行化。 */
+    public static String call(Engine engine, String method, String requestJson) {
+        synchronized (CALL_LOCK) {
+            return engine.call(method, requestJson);
+        }
+    }
+
     public static void deleteRecursively(File file) {
         if (file == null || !file.exists()) {
             return;

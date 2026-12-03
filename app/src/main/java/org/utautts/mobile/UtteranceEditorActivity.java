@@ -59,6 +59,7 @@ public class UtteranceEditorActivity extends AppCompatActivity {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private Engine engine;
+    private boolean engineAcquired;
     private SynthSettings settings;
     private MediaPlayer player;
     private boolean busy;
@@ -146,8 +147,8 @@ public class UtteranceEditorActivity extends AppCompatActivity {
             @Override
             public void run() {
                 try {
-                    EngineRuntime.ensureData(UtteranceEditorActivity.this, null);
-                    engine = new Engine(EngineRuntime.buildConfig(UtteranceEditorActivity.this).toString());
+                    engine = EngineRuntime.acquire(UtteranceEditorActivity.this);
+                    engineAcquired = true;
                     final Analysis analysis = analyzeNow(text.trim());
                     main.post(new Runnable() {
                         @Override
@@ -766,7 +767,7 @@ public class UtteranceEditorActivity extends AppCompatActivity {
         if (engine == null) {
             throw new IllegalStateException("engine is not ready");
         }
-        String raw = engine.call(method, requestJson);
+        String raw = EngineRuntime.call(engine, method, requestJson);
         if (raw == null) {
             throw new IllegalStateException(method + ": no response");
         }
@@ -811,9 +812,10 @@ public class UtteranceEditorActivity extends AppCompatActivity {
     protected void onDestroy() {
         releasePlayer();
         worker.shutdownNow();
-        if (engine != null) {
-            engine.close();
-            engine = null;
+        engine = null;
+        if (engineAcquired) {
+            engineAcquired = false;
+            EngineRuntime.release();
         }
         main.removeCallbacks(statusClear);
         super.onDestroy();

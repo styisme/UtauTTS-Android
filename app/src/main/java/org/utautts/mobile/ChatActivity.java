@@ -90,6 +90,7 @@ public class ChatActivity extends AppCompatActivity {
     private final List<Card> cards = new ArrayList<>();
 
     private Engine engine;
+    private boolean engineAcquired;
     private File dataDir;
     private File voiceDir;
     private File chatAudioDir;
@@ -342,7 +343,8 @@ public class ChatActivity extends AppCompatActivity {
                 });
             }
             setStatus(getString(R.string.status_engine));
-            engine = new Engine(EngineRuntime.buildConfig(this).toString());
+            engine = EngineRuntime.acquire(this);
+            engineAcquired = true;
             JSONObject list = callOk("voicebanks", null).getJSONObject("result");
             applyVoicebanks(list);
             applyModels(callOk("models", null).getJSONObject("result"));
@@ -1469,7 +1471,7 @@ public class ChatActivity extends AppCompatActivity {
         if (engine == null) {
             throw new IllegalStateException("engine is not ready");
         }
-        String raw = engine.call(method, requestJson);
+        String raw = EngineRuntime.call(engine, method, requestJson);
         if (raw == null) {
             throw new JSONException(method + ": no response");
         }
@@ -1580,13 +1582,14 @@ public class ChatActivity extends AppCompatActivity {
             }
         }
         avatars.clear();
-        final Engine closing = engine;
         engine = null;
+        final boolean release = engineAcquired;
+        engineAcquired = false;
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                if (closing != null) {
-                    closing.close();
+                if (release) {
+                    EngineRuntime.release();
                 }
             }
         });
