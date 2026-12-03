@@ -32,10 +32,12 @@
         android:title="@string/action_single"
         app:showAsAction="never" />
 
+    <!-- 齿轮常驻工具栏，避免用户找不到设置；其余条目收进溢出菜单 -->
     <item
         android:id="@+id/action_settings"
+        android:icon="@drawable/ic_settings"
         android:title="@string/action_settings"
-        app:showAsAction="never" />
+        app:showAsAction="always" />
 
     <item
         android:id="@+id/action_about"

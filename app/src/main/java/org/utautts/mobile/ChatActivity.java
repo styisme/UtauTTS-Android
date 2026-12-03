@@ -181,7 +181,8 @@ public class ChatActivity extends AppCompatActivity {
         selectedPlan = clampPlan(appPrefs.plan);
 
         toolbar = findViewById(R.id.toolbar);
-        setSupportActionBar(toolbar);
+        // 不用 supportActionBar 包一层，避免 XML app:menu 被 ActionBar 接管后不显示溢出按钮
+        toolbar.inflateMenu(R.menu.chat_menu);
         toolbar.setOnMenuItemClickListener(new MaterialToolbar.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
@@ -507,8 +508,8 @@ public class ChatActivity extends AppCompatActivity {
         Bitmap bitmap = avatars.get(card.bankIndex);
         if (bitmap == null && card.bankIndex >= 0 && card.bankIndex < banks.size()) {
             PortraitConfig config = PortraitConfig.load(bankDirectory(banks.get(card.bankIndex)));
-            if (config.image != null) {
-                bitmap = decodeSampled(config.image, dp(96));
+            if (config.icon != null) {
+                bitmap = decodeSampled(config.icon, dp(96));
                 if (bitmap != null) {
                     avatars.put(card.bankIndex, bitmap);
                 }

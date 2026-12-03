@@ -32,6 +32,8 @@ final class PortraitConfig {
     static final float DEFAULT_OPACITY = 0.67f;
 
     File image;
+    /** 声库图标（character.yaml image / character.txt image / icon.bmp）；与立绘分开。 */
+    File icon;
     float opacity = DEFAULT_OPACITY;
     /** 0 表示 OpenUtau 的默认策略：高于 800px 的图缩到 800px。 */
     int height;
@@ -118,6 +120,15 @@ final class PortraitConfig {
             config.name = txtName;
         }
 
+        // 卡片头像只认 image/icon，不拿整张立绘去缩略
+        String configuredIcon = firstNonEmpty(yamlImage, txtImage);
+        if (configuredIcon != null) {
+            config.icon = resolveInside(root, configuredIcon);
+        }
+        if (config.icon == null) {
+            config.icon = conventionalIcon(root);
+        }
+
         // OpenUtau 优先 portrait；没有 portrait 时用 image（列表头像）兜底
         String configured = firstNonEmpty(yamlPortrait, yamlImage, txtImage);
         if (configured != null) {
@@ -151,6 +162,28 @@ final class PortraitConfig {
             }
         }
         return bankDirectory;
+    }
+
+    /** 图标兜底：icon.* 优先；UTAU 常见的根目录小 bmp（如 Rei.bmp）也当图标。 */
+    private static File conventionalIcon(File root) {
+        String[] names = {"icon.png", "icon.jpg", "icon.jpeg", "icon.bmp", "Icon.bmp",
+                "icon.webp", "character_icon.png"};
+        for (String name : names) {
+            File file = new File(root, name);
+            if (file.isFile()) {
+                return file;
+            }
+        }
+        File[] children = root.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                String lower = child.getName().toLowerCase(Locale.ROOT);
+                if (child.isFile() && lower.endsWith(".bmp") && child.length() <= 256 * 1024) {
+                    return child;
+                }
+            }
+        }
+        return null;
     }
 
     /** 兜底：文件名约定 + 最大图片（不是 OpenUtau 行为，仅移动端保证有图可显示）。 */

@@ -6,7 +6,7 @@
 
 > 把 [UtauTTS](https://github.com/yh2237/UtauTTS) 的 Go 合成引擎完整搬进 Android 的原生应用：离线运行，不需要 Qt、Termux 或任何外部运行时。
 
-[![Version](https://img.shields.io/badge/version-1.7.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.7.1-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -28,7 +28,7 @@
 
 ## 📦 版本与溯源
 
-当前版本：**v1.7.0**（`versionCode 10700`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：**v1.7.1**（`versionCode 10701`）。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 - **上游**：[yh2237/UtauTTS](https://github.com/yh2237/UtauTTS)（MIT）。Go 引擎、WORLD、Open JTalk、音源与模型均来自上游/官方发行包。
 - **v1.0.0**：最小可用移植。手工 `aapt2 + javac + d8 + apksigner` 构建，单个 Spinner + 文本框的极简界面。

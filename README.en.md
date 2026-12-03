@@ -6,7 +6,7 @@
 
 > A native Android port of [UtauTTS](https://github.com/yh2237/UtauTTS): the Go synthesis engine runs on-device — no Qt, no Termux, no external runtime.
 
-[![Version](https://img.shields.io/badge/version-1.7.0-512BD4)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.7.1-512BD4)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Made with AI](https://img.shields.io/badge/made%20with-AI-FF6B6B)](docs/AI_DISCLOSURE.md)
 [![Platform](https://img.shields.io/badge/platform-Android%205.0%2B-brightgreen)]()
@@ -26,7 +26,7 @@ The build machine has no `/dev/kvm`, so **no on-device run was performed** — s
 
 ## 📦 Version & provenance
 
-Current: **v1.7.0** (`versionCode 10700`). Full history in [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.7.1** (`versionCode 10701`). Full history in [CHANGELOG.md](CHANGELOG.md).
 
 - Upstream: [yh2237/UtauTTS](https://github.com/yh2237/UtauTTS) (MIT).
 - v1.0.0 was a minimal port built by hand (`aapt2 + javac + d8 + apksigner`).

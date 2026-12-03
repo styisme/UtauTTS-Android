@@ -32,7 +32,6 @@
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            app:menu="@menu/chat_menu"
             app:title="@string/app_name" />
 
         <!-- 声库选择保留在主界面：每条消息都要用；语言/模型移入二级菜单与设置 -->

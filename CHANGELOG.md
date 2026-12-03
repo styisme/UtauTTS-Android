@@ -12,6 +12,15 @@
 
 ---
 
+## [1.7.1] - 2026-12-03
+
+### Fixed
+- 对话页工具栏恢复二级菜单：改为直接 `Toolbar.inflateMenu`，不再被 `setSupportActionBar` 接管后吞掉溢出按钮。
+- 设置入口改为工具栏常驻齿轮，不再只能从溢出菜单进入。
+- 卡片左侧头像改用声库图标（`character.yaml image` / `character.txt image` / `icon.bmp` / 根目录小 BMP），不再把整张立绘缩成头像；没有图标时显示通用人物占位。
+
+---
+
 ## [1.7.0] - 2026-12-03
 
 新增 Android 系统 TTS 引擎支持：UtauTTS 可以被其它应用选中为文字转语音引擎。
