@@ -1,6 +1,7 @@
 package org.utautts.mobile;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
 import android.media.MediaPlayer;
@@ -61,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQUEST_IMPORT_ZIP = 1002;
     private static final int REQUEST_IMPORT_TREE = 1003;
     private static final int REQUEST_SAVE_USTX = 1004;
+    private static final int REQUEST_IMPORT_SINGERS = 1007;
 
     /** 合成言語の選択肢。0 は自動判定、以降は language / phonemizer の固定組。 */
     private static final String[][] PLANS = {
@@ -77,6 +79,7 @@ public class MainActivity extends AppCompatActivity {
     private final List<JSONObject> banks = new ArrayList<>();
     private final List<JSONObject> models = new ArrayList<>();
 
+    private AppPrefs appPrefs;
     private Engine engine;
     private File dataDir;
     private File voiceDir;
@@ -112,6 +115,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         settings = SynthSettings.load(this);
+        appPrefs = AppPrefs.load(this);
 
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -205,6 +209,10 @@ public class MainActivity extends AppCompatActivity {
             showImportDialog();
             return true;
         }
+        if (id == R.id.action_import_singers) {
+            pickSingerFolder();
+            return true;
+        }
         if (id == R.id.action_export_ustx) {
             exportUstx();
             return true;
@@ -272,6 +280,7 @@ public class MainActivity extends AppCompatActivity {
             JSONObject list = callOk("voicebanks", null).getJSONObject("result");
             applyVoicebanks(list);
             applyModels(callOk("models", null).getJSONObject("result"));
+            syncExternalSingers();
 
             main.post(new Runnable() {
                 @Override
@@ -824,6 +833,83 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    private void pickSingerFolder() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT_SINGERS);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, messageOf(error), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startImportSingers(final Uri uri) {
+        if (engine == null) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {
+        }
+        appPrefs.externalSingerUri = uri.toString();
+        appPrefs.save(this);
+        showImportProgress();
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    List<String> imported = VoicebankInstaller.importSingerTree(
+                            MainActivity.this, uri, voiceDir, new VoicebankInstaller.Progress() {
+                                @Override
+                                public void onProgress(int percent, String label) {
+                                    updateImportProgress(percent, label);
+                                }
+                            });
+                    refreshAfterSingerImport(imported.size());
+                } catch (Throwable error) {
+                    failImport(error);
+                }
+            }
+        });
+    }
+
+    private void refreshAfterSingerImport(int count) throws Throwable {
+        JSONObject list = callOk("reloadVoicebanks", null).getJSONObject("result");
+        applyVoicebanks(list);
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                dismissImportProgress();
+                renderVoicebanks();
+                analyzeButton.setEnabled(!banks.isEmpty());
+                synthButton.setEnabled(!banks.isEmpty());
+                Toast.makeText(MainActivity.this,
+                        getString(R.string.import_singers_done, count),
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void syncExternalSingers() {
+        if (appPrefs == null || appPrefs.externalSingerUri == null
+                || appPrefs.externalSingerUri.isEmpty()) {
+            return;
+        }
+        try {
+            Uri uri = Uri.parse(appPrefs.externalSingerUri);
+            List<String> imported = VoicebankInstaller.importSingerTree(
+                    this, uri, voiceDir, null);
+            if (!imported.isEmpty()) {
+                JSONObject list = callOk("reloadVoicebanks", null).getJSONObject("result");
+                applyVoicebanks(list);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void startImportZip(final Uri uri) {
         if (engine == null) {
             setStatus(getString(R.string.status_not_ready));
@@ -1010,6 +1096,8 @@ public class MainActivity extends AppCompatActivity {
             startImportZip(uri);
         } else if (requestCode == REQUEST_IMPORT_TREE) {
             startImportTree(uri);
+        } else if (requestCode == REQUEST_IMPORT_SINGERS) {
+            startImportSingers(uri);
         } else if (requestCode == REQUEST_SAVE_USTX) {
             writeUstx(uri);
         }

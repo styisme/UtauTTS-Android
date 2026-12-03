@@ -12,6 +12,24 @@
 
 ---
 
+## [1.11.0] - 2026-12-03
+
+外部歌手文件夹：参考 OpenUtau 的 `Singers` 目录，选择一个包含多个歌手文件夹的根目录，批量导入为本机声库。
+
+### Added
+- 主界面与对话页溢出菜单新增「外部歌手文件夹」：通过系统目录选择器选择根目录，递归识别 `oto.ini` / `character.txt` / `dsconfig.yaml`，把每个歌手文件夹复制到内部 `files/data/voice`（与 OpenUtau 把 singer 安装进 `Singers` 的行为一致）。
+- 记住所选目录的 SAF 持久授权；下次启动自动扫描，只补充新增歌手，同名歌手跳过，不重复复制。
+- 选择根目录本身是歌手时按单个歌手导入；根目录下多层子文件夹中的歌手也能被识别。
+
+### Fixed
+- Android TTS 引擎的 `TTS_SERVICE` intent-filter 补上 `CATEGORY_DEFAULT`。系统 `TtsEngines` 用 `queryIntentServices` 枚举引擎，缺少该 category 时服务虽然已注册，却不会出现在“首选引擎”列表。
+
+### Known limits
+- Android 的 SAF `content://` 目录不能直接作为 Go 引擎路径，因此仍会复制到应用内部声库目录；这不是“零拷贝直读外部目录”。外部目录删除或授权撤销后，已复制声库仍保留。
+- 未真机验证；不同文件管理器对 `ACTION_OPEN_DOCUMENT_TREE` 的实现差异需要实测。
+
+---
+
 ## [1.10.0] - 2026-12-03
 
 移动端体验补全：滚动兼容、Android TTS 修复、中文语调、OpenUtau ENtoJA、声库编码选择、USTX 导出与连续播放。

@@ -199,4 +199,8 @@
     <string name="export_ustx_ready">USTX 已生成，请选择保存位置。</string>
     <string name="export_ustx_done">已导出：%1$s</string>
     <string name="export_ustx_failed">USTX 导出失败：%1$s</string>
+    <string name="import_singers">外部歌手文件夹</string>
+    <string name="import_singers_hint">选择一个包含一个或多个歌手文件夹的目录（每个歌手需有 oto.ini / character.txt / dsconfig.yaml）。已存在的歌手会跳过。</string>
+    <string name="import_singers_done">已导入 %1$d 位歌手</string>
+    <string name="import_singers_empty">未找到歌手文件夹。</string>
 </resources>

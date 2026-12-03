@@ -199,4 +199,8 @@
     <string name="export_ustx_ready">USTX の準備ができました。保存先を選択してください。</string>
     <string name="export_ustx_done">エクスポートしました：%1$s</string>
     <string name="export_ustx_failed">USTX のエクスポートに失敗しました：%1$s</string>
+    <string name="import_singers">歌手フォルダ（外部）</string>
+    <string name="import_singers_hint">1 人以上の歌手フォルダ（oto.ini / character.txt / dsconfig.yaml）を含むフォルダを選択してください。既存の歌手はスキップされます。</string>
+    <string name="import_singers_done">%1$d 人の歌手を追加しました</string>
+    <string name="import_singers_empty">歌手フォルダが見つかりません。</string>
 </resources>

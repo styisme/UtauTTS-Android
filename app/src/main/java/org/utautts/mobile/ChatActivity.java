@@ -83,6 +83,7 @@ public class ChatActivity extends AppCompatActivity {
     private static final int REQUEST_EDIT_UTTERANCE = 1004;
     private static final int REQUEST_EXPORT_AUDIO = 1005;
     private static final int REQUEST_EXPORT_USTX = 1006;
+    private static final int REQUEST_IMPORT_SINGERS = 1007;
     /** 合并导出时，句间留白，避免两句粘连。 */
     private static final int EXPORT_GAP_MS = 160;
 
@@ -274,6 +275,10 @@ public class ChatActivity extends AppCompatActivity {
             showImportDialog();
             return true;
         }
+        if (id == R.id.action_import_singers) {
+            pickSingerFolder();
+            return true;
+        }
         if (id == R.id.action_clear_chat) {
             clearConversation();
             return true;
@@ -381,6 +386,7 @@ public class ChatActivity extends AppCompatActivity {
             JSONObject list = callOk("voicebanks", null).getJSONObject("result");
             applyVoicebanks(list);
             applyModels(callOk("models", null).getJSONObject("result"));
+            syncExternalSingers();
 
             main.post(new Runnable() {
                 @Override
@@ -2041,6 +2047,84 @@ public class ChatActivity extends AppCompatActivity {
                 .show();
     }
 
+    /** 选择外部歌手根目录（可包含多个歌手子文件夹）。 */
+    private void pickSingerFolder() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT_SINGERS);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, messageOf(error), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startImportSingers(final Uri uri) {
+        if (engine == null) {
+            setStatus(getString(R.string.status_not_ready));
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {
+            // 某些文件管理器不支持持久授权，仍按本次授权读取
+        }
+        appPrefs.externalSingerUri = uri.toString();
+        appPrefs.save(this);
+        showImportProgress();
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    List<String> imported = VoicebankInstaller.importSingerTree(
+                            ChatActivity.this, uri, voiceDir, new VoicebankInstaller.Progress() {
+                                @Override
+                                public void onProgress(int percent, String label) {
+                                    updateImportProgress(percent, label);
+                                }
+                            });
+                    JSONObject list = callOk("reloadVoicebanks", null).getJSONObject("result");
+                    applyVoicebanks(list);
+                    final int count = imported.size();
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            dismissImportProgress();
+                            renderVoicebanks();
+                            sendButton.setEnabled(!banks.isEmpty());
+                            updatePortrait();
+                            Toast.makeText(ChatActivity.this,
+                                    getString(R.string.import_singers_done, count),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } catch (Throwable error) {
+                    failImport(error);
+                }
+            }
+        });
+    }
+
+    /** 启动时自动扫描上次选择的外部歌手文件夹，只补新增歌手。 */
+    private void syncExternalSingers() {
+        if (appPrefs == null || appPrefs.externalSingerUri == null
+                || appPrefs.externalSingerUri.isEmpty()) {
+            return;
+        }
+        try {
+            Uri uri = Uri.parse(appPrefs.externalSingerUri);
+            List<String> imported = VoicebankInstaller.importSingerTree(
+                    this, uri, voiceDir, null);
+            if (!imported.isEmpty()) {
+                JSONObject list = callOk("reloadVoicebanks", null).getJSONObject("result");
+                applyVoicebanks(list);
+            }
+        } catch (Throwable ignored) {
+            // 外部目录不可用（权限撤销 / SD 卡拔出）不应阻塞启动
+        }
+    }
+
     private void startImportZip(final Uri uri) {
         if (engine == null) {
             setStatus(getString(R.string.status_not_ready));
@@ -2237,6 +2321,8 @@ public class ChatActivity extends AppCompatActivity {
             startImportZip(uri);
         } else if (requestCode == REQUEST_IMPORT_TREE) {
             startImportTree(uri);
+        } else if (requestCode == REQUEST_IMPORT_SINGERS) {
+            startImportSingers(uri);
         }
     }
 

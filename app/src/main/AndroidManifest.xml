@@ -42,6 +42,9 @@
             android:permission="android.permission.BIND_TTS_SERVICE">
             <intent-filter>
                 <action android:name="android.intent.action.TTS_SERVICE" />
+                <!-- 系统 TtsEngines 用 queryIntentServices + CATEGORY_DEFAULT 枚举引擎；
+                     缺这个 category 时服务合法但不会出现在“首选引擎”列表里。 -->
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data
                 android:name="android.speech.tts"

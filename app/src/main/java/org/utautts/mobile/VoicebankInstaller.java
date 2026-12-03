@@ -496,6 +496,86 @@ public final class VoicebankInstaller {
         }
     }
 
+    /**
+     * 外部「歌手文件夹」取り込み（OpenUtau の Singers フォルダ相当）。
+     *
+     * 選択したフォルダ自身、またはその下の oto.ini / character.txt / dsconfig.yaml
+     * を持つフォルダを 1 人の歌手とみなし、voiceDir 配下へコピーする。
+     * 既に同名フォルダがある場合は再コピーせずスキップする（起動時再スキャンで
+     * 重複しないようにするため）。戻り値は今回新規に取り込んだ歌手名。
+     */
+    public static List<String> importSingerTree(Context context, Uri treeUri, File voiceDir,
+                                                Progress progress) throws IOException {
+        DocumentFile root = DocumentFile.fromTreeUri(context, treeUri);
+        if (root == null || !root.isDirectory()) {
+            throw new IOException("not a directory: " + treeUri);
+        }
+        if (!voiceDir.isDirectory() && !voiceDir.mkdirs()) {
+            throw new IOException("cannot create " + voiceDir);
+        }
+
+        List<DocumentFile> singers = new ArrayList<>();
+        collectSingerRoots(root, singers, 0);
+        if (singers.isEmpty()) {
+            throw new IOException("no singer folder found (need oto.ini / character.txt / dsconfig.yaml)");
+        }
+
+        int total = 0;
+        for (DocumentFile singer : singers) {
+            total += countFiles(singer);
+        }
+        int[] done = new int[]{0};
+        List<String> imported = new ArrayList<>();
+        for (DocumentFile singer : singers) {
+            String name = sanitize(singer.getName());
+            File destination = new File(voiceDir, name);
+            if (destination.exists()) {
+                // 既存歌手：外部フォルダを再スキャンしても重複コピーしない
+                done[0] += countFiles(singer);
+                if (progress != null) {
+                    int percent = total > 0 ? (int) ((long) done[0] * 100 / total) : 99;
+                    progress.onProgress(Math.min(percent, 99), name);
+                }
+                continue;
+            }
+            if (!destination.mkdirs()) {
+                throw new IOException("cannot create " + destination);
+            }
+            copyDirectory(context, singer, destination, total, done, progress);
+            postProcess(destination);
+            imported.add(name);
+        }
+        return imported;
+    }
+
+    /** 歌手フォルダ自身、または子孫の singer root を集める。 */
+    private static void collectSingerRoots(DocumentFile directory, List<DocumentFile> out, int depth) {
+        if (directory == null || !directory.isDirectory() || depth > 5) {
+            return;
+        }
+        if (isSingerRoot(directory)) {
+            out.add(directory);
+            return;
+        }
+        DocumentFile[] children = directory.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (DocumentFile child : children) {
+            if (child.isDirectory() && child.getName() != null
+                    && !child.getName().startsWith(".")) {
+                collectSingerRoots(child, out, depth + 1);
+            }
+        }
+    }
+
+    private static boolean isSingerRoot(DocumentFile directory) {
+        return directory.findFile("oto.ini") != null
+                || directory.findFile("dsconfig.yaml") != null
+                || directory.findFile("character.txt") != null
+                || directory.findFile("character.yaml") != null;
+    }
+
     /** フォルダー（SAF ツリー）を voiceDir 配下へ再帰コピー。 */
     public static String copyTree(Context context, Uri treeUri, File voiceDir, Progress progress) throws IOException {
         DocumentFile root = DocumentFile.fromTreeUri(context, treeUri);

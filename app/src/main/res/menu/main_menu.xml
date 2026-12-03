@@ -8,6 +8,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_import_singers"
+        android:title="@string/import_singers"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_import"
         android:title="@string/action_import"
         app:showAsAction="never" />

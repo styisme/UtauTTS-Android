@@ -199,4 +199,8 @@ Edits are stored with this sentence only.</string>
     <string name="export_ustx_ready">USTX is ready. Choose where to save it.</string>
     <string name="export_ustx_done">Exported: %1$s</string>
     <string name="export_ustx_failed">USTX export failed: %1$s</string>
+    <string name="import_singers">Singer folder (external)</string>
+    <string name="import_singers_hint">Pick a folder that contains one or more singer folders (oto.ini / character.txt / dsconfig.yaml). Existing singers are skipped.</string>
+    <string name="import_singers_done">Imported %1$d singers</string>
+    <string name="import_singers_empty">No singer folder found.</string>
 </resources>

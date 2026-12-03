@@ -22,6 +22,8 @@ public final class AppPrefs {
     public boolean autoScroll = true;
     /** 朗读时提亮并轻微放大立绘。 */
     public boolean portraitHighlight = true;
+    /** 外部歌手文件夹（SAF tree URI）；启动时自动扫描新增歌手。 */
+    public String externalSingerUri = "";
 
     public static AppPrefs load(Context context) {
         AppPrefs prefs = new AppPrefs();
@@ -31,6 +33,7 @@ public final class AppPrefs {
         prefs.ttsBankId = store.getString("tts_bank_id", "");
         prefs.autoScroll = store.getBoolean("auto_scroll", true);
         prefs.portraitHighlight = store.getBoolean("portrait_highlight", true);
+        prefs.externalSingerUri = store.getString("external_singer_uri", "");
         return prefs;
     }
 
@@ -42,6 +45,7 @@ public final class AppPrefs {
                 .putString("tts_bank_id", ttsBankId)
                 .putBoolean("auto_scroll", autoScroll)
                 .putBoolean("portrait_highlight", portraitHighlight)
+                .putString("external_singer_uri", externalSingerUri)
                 .apply();
     }
 }
