@@ -142,6 +142,7 @@ public class UtteranceEditorActivity extends AppCompatActivity {
         textInput.setText(text);
         textInput.setSelection(textInput.getText() == null ? 0 : textInput.getText().length());
         statusView.setText(R.string.editor_status_analyzing);
+        setBusy(true);
 
         worker.execute(new Runnable() {
             @Override
