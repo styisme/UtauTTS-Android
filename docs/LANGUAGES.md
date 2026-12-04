@@ -29,7 +29,9 @@ App 界面支持 **简体中文 / English / 日本語**，默认跟随系统，�
 - **中文 → 日语** `ja/ja-zh`：汉字转拼音再转日语音节，保留四声并按音节生成语调；
 - **英语** `en/en-arpasing`；
 - **英语 → 日语** `ja/en-ja`：英文 ARPAbet 转假名，并保留词重音生成语调；
-- **中文** `zh/zh-cvvc`：需要 reference-matching 模型，包内未附带。
+- **中文** `zh/zh-cvvc`：波形合成路径需要 reference-matching 模型，包内未附带；内置的 `frame-intonation-tcn-zh-v1` 是语调 TCN，不负责波形合成。
+- **中文（日语声库）** `ja-zh`：内置 `frame-intonation-tcn-ja-zh-v1` 语调模型，按假名音节使用四声；选择该模型后不再走纯规则轮廓。
+- **英文（日语声库）** `en-ja`：内置 `frame-intonation-tcn-en-ja-v1` 语调模型，按假名音节使用词重音；选择该模型后不再走纯规则轮廓。
 
 混排输入（如「你好、こんにちは world」）在「自动」下按整体判定走 `ja-zh`：
 假名原样保留、汉字按中文读音、英文按字母读。要精确控制时直接手动选语言。

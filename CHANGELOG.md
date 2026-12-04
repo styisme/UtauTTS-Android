@@ -12,6 +12,19 @@
 
 ---
 
+## [1.14.0] - 2026-12-04
+
+中英训练语调模型：用 Kokoro 教师蒸馏轻量 TCN，替换纯规则轮廓。
+
+### Added
+- 新增 4 个 `version=8` 帧级 TCN 语调模型：`frame-intonation-tcn-zh-v1`、`frame-intonation-tcn-en-v1` 用于中英文本，`frame-intonation-tcn-ja-zh-v1`、`frame-intonation-tcn-en-ja-v1` 用于日语声库唱中英。
+- 中文模型由 `Kokoro-82M-v1.1-zh`、英文模型由 `Kokoro-82M` 的 F0 作为教师信号训练；模型仅 0.4–0.5 MB，随 `data.zip` 内置。
+- 运行时的中文、英文与 `ja-zh`/`en-ja` 交差语言路径优先使用模型曲线，模型缺失或推理失败时回退原规则轮廓。
+- 新增 `tone=`、`stress=`、`mora_word_end` 特征；`mora_word_end` 避开 `word_` 前缀，不再误触 Open JTalk 外部特征要求。
+
+### Changed
+- 模型选择器新增 4 个模型；`ja-zh` 选择 `frame-intonation-tcn-ja-zh-v1`、`en-ja` 选择 `frame-intonation-tcn-en-ja-v1` 时启用训练曲线。
+
 ## [1.13.0] - 2026-12-04
 
 跨语种自动语调：日语声库唱中文时保留四声，英语转日语时保留词重音。

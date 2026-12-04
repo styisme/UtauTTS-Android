@@ -687,219 +687,25 @@ index 0000000..1156fd8
 +		os.Setenv("HOME", config.CacheDir)
 +	}
 +}
-diff --git a/internal/openjtalk/engine_cgo.go b/internal/openjtalk/engine_cgo.go
-deleted file mode 100644
-index ca0edb2..0000000
+diff --git a/internal/openjtalk/engine_cgo.go b/internal/openjtalk/engine_dlopen.go
+similarity index 97%
+rename from internal/openjtalk/engine_cgo.go
+rename to internal/openjtalk/engine_dlopen.go
+index ca0edb2..07a8726 100644
 --- a/internal/openjtalk/engine_cgo.go
-+++ /dev/null
-@@ -1,100 +0,0 @@
--//go:build (linux || darwin) && cgo
--
--package openjtalk
--
--/*
--#cgo linux LDFLAGS: -ldl
--#include <dlfcn.h>
--#include <stdlib.h>
--
--typedef int (*OpenJTalkInitFn)(const char*);
--typedef int (*OpenJTalkRunFn)(const char*, char*, int);
--typedef const char* (*OpenJTalkErrorFn)(void);
--typedef void (*OpenJTalkCloseFn)(void);
--typedef struct { void* handle; OpenJTalkInitFn initialize; OpenJTalkRunFn run; OpenJTalkErrorFn error; OpenJTalkCloseFn release; } OpenJTalkEngine;
--
--static OpenJTalkEngine* openjtalk_open(const char* path, const char** message) {
--  OpenJTalkEngine* engine = (OpenJTalkEngine*)calloc(1, sizeof(OpenJTalkEngine));
--  if (!engine) { *message = "out of memory"; return NULL; }
--  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
--  if (!engine->handle) { *message = dlerror(); free(engine); return NULL; }
--  engine->initialize = (OpenJTalkInitFn)dlsym(engine->handle, "UtauTTSOpenJTalkInit");
--  engine->run = (OpenJTalkRunFn)dlsym(engine->handle, "UtauTTSOpenJTalkRun");
--  engine->error = (OpenJTalkErrorFn)dlsym(engine->handle, "UtauTTSOpenJTalkError");
--  if (!engine->initialize || !engine->run || !engine->error) {
--    *message = "missing UtauTTSOpenJTalk exports";
--    dlclose(engine->handle);
--    free(engine);
--    return NULL;
--  }
--  engine->release = (OpenJTalkCloseFn)dlsym(engine->handle, "UtauTTSOpenJTalkClose");
--  return engine;
--}
--static void openjtalk_close(OpenJTalkEngine* engine) {
--  if (engine->release) engine->release();
--  dlclose(engine->handle);
--  free(engine);
--}
--static int openjtalk_init(OpenJTalkEngine* engine, const char* dictionary) { return engine->initialize(dictionary); }
--static int openjtalk_run(OpenJTalkEngine* engine, const char* text, char* output, int capacity) { return engine->run(text, output, capacity); }
--static const char* openjtalk_error(OpenJTalkEngine* engine) { return engine->error(); }
--*/
--import "C"
--
--import (
--	"errors"
--	"fmt"
--	"unsafe"
--)
--
--type cgoEngine struct{ pointer *C.OpenJTalkEngine }
--
--func openNativeEngine(path string) (nativeEngine, error) {
--	cPath := C.CString(path)
--	defer C.free(unsafe.Pointer(cPath))
--	var message *C.char
--	pointer := C.openjtalk_open(cPath, &message)
--	if pointer == nil {
--		return nil, errors.New(C.GoString(message))
--	}
--	return &cgoEngine{pointer: pointer}, nil
--}
--
--func (engine *cgoEngine) load(dictionary string) error {
--	cDictionary := C.CString(dictionary)
--	defer C.free(unsafe.Pointer(cDictionary))
--	if C.openjtalk_init(engine.pointer, cDictionary) == 0 {
--		return engine.err()
--	}
--	return nil
--}
--
--func (engine *cgoEngine) run(text string) (string, error) {
--	cText := C.CString(text)
--	defer C.free(unsafe.Pointer(cText))
--	capacity := len(text)*64 + 4096
--	for range 2 {
--		output := C.malloc(C.size_t(capacity))
--		written := int(C.openjtalk_run(engine.pointer, cText, (*C.char)(output), C.int(capacity)))
--		if written > 0 {
--			result := C.GoStringN((*C.char)(output), C.int(written))
--			C.free(output)
--			return result, nil
--		}
--		C.free(output)
--		if written == 0 {
--			return "", engine.err()
--		}
--		capacity = -written
--	}
--	return "", errors.New("Open JTalk output buffer is too small")
--}
--
--func (engine *cgoEngine) close() {
--	C.openjtalk_close(engine.pointer)
--	engine.pointer = nil
--}
--
--func (engine *cgoEngine) err() error {
--	return fmt.Errorf("Open JTalk: %s", C.GoString(C.openjtalk_error(engine.pointer)))
--}
-diff --git a/internal/openjtalk/engine_dlopen.go b/internal/openjtalk/engine_dlopen.go
-new file mode 100644
-index 0000000..07a8726
---- /dev/null
 +++ b/internal/openjtalk/engine_dlopen.go
-@@ -0,0 +1,101 @@
+@@ -1,9 +1,10 @@
+-//go:build (linux || darwin) && cgo
 +//go:build (linux || darwin || android) && cgo
-+
-+package openjtalk
-+
-+/*
-+#cgo linux LDFLAGS: -ldl
+ 
+ package openjtalk
+ 
+ /*
+ #cgo linux LDFLAGS: -ldl
 +#cgo android LDFLAGS: -ldl
-+#include <dlfcn.h>
-+#include <stdlib.h>
-+
-+typedef int (*OpenJTalkInitFn)(const char*);
-+typedef int (*OpenJTalkRunFn)(const char*, char*, int);
-+typedef const char* (*OpenJTalkErrorFn)(void);
-+typedef void (*OpenJTalkCloseFn)(void);
-+typedef struct { void* handle; OpenJTalkInitFn initialize; OpenJTalkRunFn run; OpenJTalkErrorFn error; OpenJTalkCloseFn release; } OpenJTalkEngine;
-+
-+static OpenJTalkEngine* openjtalk_open(const char* path, const char** message) {
-+  OpenJTalkEngine* engine = (OpenJTalkEngine*)calloc(1, sizeof(OpenJTalkEngine));
-+  if (!engine) { *message = "out of memory"; return NULL; }
-+  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-+  if (!engine->handle) { *message = dlerror(); free(engine); return NULL; }
-+  engine->initialize = (OpenJTalkInitFn)dlsym(engine->handle, "UtauTTSOpenJTalkInit");
-+  engine->run = (OpenJTalkRunFn)dlsym(engine->handle, "UtauTTSOpenJTalkRun");
-+  engine->error = (OpenJTalkErrorFn)dlsym(engine->handle, "UtauTTSOpenJTalkError");
-+  if (!engine->initialize || !engine->run || !engine->error) {
-+    *message = "missing UtauTTSOpenJTalk exports";
-+    dlclose(engine->handle);
-+    free(engine);
-+    return NULL;
-+  }
-+  engine->release = (OpenJTalkCloseFn)dlsym(engine->handle, "UtauTTSOpenJTalkClose");
-+  return engine;
-+}
-+static void openjtalk_close(OpenJTalkEngine* engine) {
-+  if (engine->release) engine->release();
-+  dlclose(engine->handle);
-+  free(engine);
-+}
-+static int openjtalk_init(OpenJTalkEngine* engine, const char* dictionary) { return engine->initialize(dictionary); }
-+static int openjtalk_run(OpenJTalkEngine* engine, const char* text, char* output, int capacity) { return engine->run(text, output, capacity); }
-+static const char* openjtalk_error(OpenJTalkEngine* engine) { return engine->error(); }
-+*/
-+import "C"
-+
-+import (
-+	"errors"
-+	"fmt"
-+	"unsafe"
-+)
-+
-+type cgoEngine struct{ pointer *C.OpenJTalkEngine }
-+
-+func openNativeEngine(path string) (nativeEngine, error) {
-+	cPath := C.CString(path)
-+	defer C.free(unsafe.Pointer(cPath))
-+	var message *C.char
-+	pointer := C.openjtalk_open(cPath, &message)
-+	if pointer == nil {
-+		return nil, errors.New(C.GoString(message))
-+	}
-+	return &cgoEngine{pointer: pointer}, nil
-+}
-+
-+func (engine *cgoEngine) load(dictionary string) error {
-+	cDictionary := C.CString(dictionary)
-+	defer C.free(unsafe.Pointer(cDictionary))
-+	if C.openjtalk_init(engine.pointer, cDictionary) == 0 {
-+		return engine.err()
-+	}
-+	return nil
-+}
-+
-+func (engine *cgoEngine) run(text string) (string, error) {
-+	cText := C.CString(text)
-+	defer C.free(unsafe.Pointer(cText))
-+	capacity := len(text)*64 + 4096
-+	for range 2 {
-+		output := C.malloc(C.size_t(capacity))
-+		written := int(C.openjtalk_run(engine.pointer, cText, (*C.char)(output), C.int(capacity)))
-+		if written > 0 {
-+			result := C.GoStringN((*C.char)(output), C.int(written))
-+			C.free(output)
-+			return result, nil
-+		}
-+		C.free(output)
-+		if written == 0 {
-+			return "", engine.err()
-+		}
-+		capacity = -written
-+	}
-+	return "", errors.New("Open JTalk output buffer is too small")
-+}
-+
-+func (engine *cgoEngine) close() {
-+	C.openjtalk_close(engine.pointer)
-+	engine.pointer = nil
-+}
-+
-+func (engine *cgoEngine) err() error {
-+	return fmt.Errorf("Open JTalk: %s", C.GoString(C.openjtalk_error(engine.pointer)))
-+}
+ #include <dlfcn.h>
+ #include <stdlib.h>
+ 
 diff --git a/internal/openjtalk/engine_unsupported.go b/internal/openjtalk/engine_unsupported.go
 index db5b521..d11c3ed 100644
 --- a/internal/openjtalk/engine_unsupported.go
@@ -997,12 +803,40 @@ index 0000000..81ea517
 +func (zhJapanesePhonemizer) Aliases(_ linguistics.Utterance, _ voicebank.PresampConfig) ([]voicebank.AliasHints, error) {
 +	return nil, nil
 +}
+diff --git a/internal/prosody/features.go b/internal/prosody/features.go
+index 56f9a02..842d77f 100644
+--- a/internal/prosody/features.go
++++ b/internal/prosody/features.go
+@@ -3,6 +3,7 @@ package prosody
+ import (
+ 	"math"
+ 	"sort"
++	"strconv"
+ 
+ 	"github.com/yh2237/UtauTTS/internal/linguistics"
+ )
+@@ -89,6 +90,15 @@ func featuresFor(morae []linguistics.Mora, position int) map[string]float64 {
+ 		result["phrase_end"] = 1
+ 	}
+ 	addCategorical(result, "mora", current)
++	if current.Tone > 0 {
++		result["tone="+strconv.Itoa(current.Tone)] = 1
++	}
++	if current.StressKnown {
++		result["stress="+strconv.Itoa(current.Stress)] = 1
++	}
++	if current.WordEnd {
++		result["mora_word_end"] = 1
++	}
+ 	if position > 0 {
+ 		addCategorical(result, "prev", morae[position-1])
+ 	} else {
 diff --git a/internal/tts/language_pitch_cross.go b/internal/tts/language_pitch_cross.go
 new file mode 100644
-index 0000000..ec41e1d
+index 0000000..ee6bdf4
 --- /dev/null
 +++ b/internal/tts/language_pitch_cross.go
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,118 @@
 +package tts
 +
 +import (
@@ -1044,9 +878,12 @@ index 0000000..ec41e1d
 +	return p.base.AdjustPredictions(cfg, model, morae, predictions, features)
 +}
 +
-+func (p crossLanguageProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++func (p crossLanguageProfile) AutomaticPitchCurve(cfg Config, model *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
 +	if !cfg.ApplyPitch {
 +		return nil, false
++	}
++	if curve := trainedTonePitchCurve(cfg, model, morae, timings, durationMS); curve != nil {
++		return curve, true
 +	}
 +	target := chineseToneTarget
 +	if p.mode == crossPitchStress {
@@ -1190,10 +1027,10 @@ index 0000000..e129738
 +}
 diff --git a/internal/tts/language_pitch_zh_en.go b/internal/tts/language_pitch_zh_en.go
 new file mode 100644
-index 0000000..1e4211a
+index 0000000..39d2180
 --- /dev/null
 +++ b/internal/tts/language_pitch_zh_en.go
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,186 @@
 +package tts
 +
 +import (
@@ -1227,9 +1064,12 @@ index 0000000..1e4211a
 +	return predictions
 +}
 +
-+func (chineseProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++func (chineseProfile) AutomaticPitchCurve(cfg Config, model *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
 +	if !cfg.ApplyPitch {
 +		return nil, false
++	}
++	if curve := trainedTonePitchCurve(cfg, model, morae, timings, durationMS); curve != nil {
++		return curve, true
 +	}
 +	return moraPitchCurve(cfg, morae, timings, durationMS, chineseToneTarget), true
 +}
@@ -1259,9 +1099,12 @@ index 0000000..1e4211a
 +	return predictions
 +}
 +
-+func (englishProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++func (englishProfile) AutomaticPitchCurve(cfg Config, model *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
 +	if !cfg.ApplyPitch {
 +		return nil, false
++	}
++	if curve := trainedTonePitchCurve(cfg, model, morae, timings, durationMS); curve != nil {
++		return curve, true
 +	}
 +	return moraPitchCurve(cfg, morae, timings, durationMS, englishStressTarget), true
 +}
@@ -1271,6 +1114,19 @@ index 0000000..1e4211a
 +		return curve
 +	}
 +	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
++}
++
++// trainedTonePitchCurveは中国語・英語の学習済み韻律モデルがあれば優先して使う。
++// モデルが無い、または対象外なら nil を返し、呼び出し側の規則輪郭へフォールバックする。
++func trainedTonePitchCurve(cfg Config, model *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) *render.PitchCurve {
++	if model == nil || !model.HasFrameContour() || len(morae) == 0 || len(timings) != len(morae) || durationMS <= 0 {
++		return nil
++	}
++	contour := model.PredictFrameContour(morae, nil, timings, durationMS, finalPhraseIsQuestion(cfg.Text))
++	if contour == nil {
++		return nil
++	}
++	return scaleAutomaticPitchCurve(&render.PitchCurve{FrameMS: contour.FrameMS, Cents: contour.Cents}, cfg.IntonationStrength)
 +}
 +
 +// moraPitchCurveはモーラごとの目標値を10msフレームへ展開する。
@@ -1391,7 +1247,7 @@ index 0000000..9acb221
 +	}
 +}
 diff --git a/internal/tts/language_profile.go b/internal/tts/language_profile.go
-index 920b0b4..4383393 100644
+index 920b0b4..ca4ecef 100644
 --- a/internal/tts/language_profile.go
 +++ b/internal/tts/language_profile.go
 @@ -2,6 +2,7 @@ package tts
@@ -1432,6 +1288,30 @@ index 920b0b4..4383393 100644
  }
  
  type defaultWaveformProfile struct {
+@@ -81,8 +96,22 @@ func predictMorae(cfg Config, profile languageProfile, model *prosody.Model, mor
+ 
+ func resolveProsodyModelForProfile(cfg Config, profile languageProfile) (*prosody.Model, error) {
+ 	model, err := resolveProsodyModel(cfg)
+-	if err != nil || model == nil || model.SupportsLanguage(profile.Language()) {
++	if err != nil || model == nil {
+ 		return model, err
+ 	}
++	if model.SupportsLanguage(profile.Language()) {
++		return model, nil
++	}
++	// 交差言語プロファイルは、元言語（ja-zh なら zh、en-ja なら en）の
++	// 学習済み韻律モデルを日本語音源の上で使う。
++	if cross, ok := profile.(crossLanguageProfile); ok {
++		expected := linguistics.LanguageChinese
++		if cross.mode == crossPitchStress {
++			expected = linguistics.LanguageEnglish
++		}
++		if model.Language == expected {
++			return model, nil
++		}
++	}
+ 	return nil, nil
+ }
 diff --git a/internal/tts/waveform.go b/internal/tts/waveform.go
 index 3e168f2..b1fe93c 100644
 --- a/internal/tts/waveform.go
@@ -1496,264 +1376,19 @@ index 2f950b5..9b63eef 100644
 +	}
  	return runtimepath.Find("", runtimepath.LibraryName("utautts-world-engine"), false)
  }
-diff --git a/internal/worldrender/world_engine_dlopen.go b/internal/worldrender/world_engine_dlopen.go
-new file mode 100644
-index 0000000..e5818cb
---- /dev/null
-+++ b/internal/worldrender/world_engine_dlopen.go
-@@ -0,0 +1,123 @@
-+//go:build (linux || android) && cgo
-+
-+package worldrender
-+
-+/*
-+#cgo LDFLAGS: -ldl
-+#include <dlfcn.h>
-+#include <stdint.h>
-+#include <stdio.h>
-+#include <stdlib.h>
-+
-+typedef struct { int sample_count; int sample_rate; double frame_period_ms; int frame_count; int fft_size; } WorldShape;
-+typedef struct { const double* samples; int sample_count; int sample_rate; double frame_period_ms; const double* input_f0; int input_f0_count; double* f0; double* spectrum; double* ap; } WorldAnalysis;
-+typedef struct { const double* f0; int frame_count; const double* spectrum; const double* ap; int fft_size; double frame_period_ms; int sample_rate; double* output; int output_count; } WorldSynthesis;
-+typedef int (*WorldShapeFn)(WorldShape*, char*, int);
-+typedef int (*WorldAnalyzeFn)(const WorldAnalysis*, char*, int);
-+typedef int (*WorldAnalyzeD4CFn)(const WorldAnalysis*, double, char*, int);
-+typedef int (*WorldSynthesizeFn)(const WorldSynthesis*, char*, int);
-+typedef struct { void* handle; WorldShapeFn shape; WorldAnalyzeFn analyze; WorldAnalyzeD4CFn analyze_d4c; WorldSynthesizeFn synthesize; } WorldEngine;
-+
-+static WorldEngine* world_open(const char* path, char* error, int capacity) {
-+  WorldEngine* engine = (WorldEngine*)calloc(1, sizeof(WorldEngine));
-+  if (!engine) return NULL;
-+  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-+  if (!engine->handle) { snprintf(error, capacity, "%s", dlerror()); free(engine); return NULL; }
-+#define LOAD(field, name) do { engine->field = (void*)dlsym(engine->handle, name); if (!engine->field) { snprintf(error, capacity, "missing %s", name); dlclose(engine->handle); free(engine); return NULL; } } while (0)
-+  LOAD(shape, "UtauTTSWorldAnalysisShape");
-+  LOAD(analyze, "UtauTTSWorldAnalyze");
-+  LOAD(synthesize, "UtauTTSWorldSynthesize");
-+#undef LOAD
-+  engine->analyze_d4c = (WorldAnalyzeD4CFn)dlsym(engine->handle, "UtauTTSWorldAnalyzeD4C");
-+  return engine;
-+}
-+static void world_close(WorldEngine* engine) { if (engine) { dlclose(engine->handle); free(engine); } }
-+static int world_shape(WorldEngine* engine, WorldShape* request, char* error, int capacity) { return engine->shape(request, error, capacity); }
-+static int world_analyze(WorldEngine* engine, const WorldAnalysis* request, double d4c_threshold, char* error, int capacity) {
-+  if (d4c_threshold == 0) return engine->analyze(request, error, capacity);
-+  if (!engine->analyze_d4c) { snprintf(error, capacity, "missing UtauTTSWorldAnalyzeD4C"); return 0; }
-+  return engine->analyze_d4c(request, d4c_threshold, error, capacity);
-+}
-+static int world_synthesize(WorldEngine* engine, const WorldSynthesis* request, char* error, int capacity) { return engine->synthesize(request, error, capacity); }
-+*/
-+import "C"
-+
-+import (
-+	"fmt"
-+	"unsafe"
-+)
-+
-+type linuxWorldEngine struct{ pointer *C.WorldEngine }
-+
-+func openWorldEngine(path string) (worldEngine, error) {
-+	cPath := C.CString(path)
-+	defer C.free(unsafe.Pointer(cPath))
-+	errorBuffer := make([]byte, 512)
-+	pointer := C.world_open(cPath, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer)))
-+	if pointer == nil {
-+		return nil, fmt.Errorf("load UtauTTS WORLD engine: %s", cString(errorBuffer))
-+	}
-+	return &linuxWorldEngine{pointer: pointer}, nil
-+}
-+
-+func (engine *linuxWorldEngine) Close() error {
-+	C.world_close(engine.pointer)
-+	engine.pointer = nil
-+	return nil
-+}
-+
-+func (engine *linuxWorldEngine) Analyze(samples []float64, sampleRate int, inputF0 []float64) (worldFeatures, error) {
-+	return engine.AnalyzeWith(samples, sampleRate, inputF0, worldFramePeriodMS, unitD4CThreshold)
-+}
-+
-+func (engine *linuxWorldEngine) AnalyzeWith(samples []float64, sampleRate int, inputF0 []float64, frameMS, d4cThreshold float64) (worldFeatures, error) {
-+	errorBuffer := make([]byte, 512)
-+	shape := C.WorldShape{sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS)}
-+	if C.world_shape(engine.pointer, &shape, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
-+		return worldFeatures{}, fmt.Errorf("WORLD analysis shape: %s", cString(errorBuffer))
-+	}
-+	frames := int(shape.frame_count)
-+	if len(inputF0) >= 2 {
-+		frames = len(inputF0)
-+	}
-+	features := worldFeatures{Frames: frames, FFTSize: int(shape.fft_size), FramePeriodMS: frameMS}
-+	bins := features.FFTSize/2 + 1
-+	features.F0 = make([]float64, features.Frames)
-+	features.Spectrum = make([]float64, features.Frames*bins)
-+	features.Aperiodicity = make([]float64, features.Frames*bins)
-+	cSamples, cInputF0, cF0 := cBytes(samples), cBytes(inputF0), cBytes(features.F0)
-+	cSpectrum, cAP := cBytes(features.Spectrum), cBytes(features.Aperiodicity)
-+	defer freePointers([]unsafe.Pointer{cSamples, cInputF0, cF0, cSpectrum, cAP})
-+	request := C.WorldAnalysis{
-+		samples: (*C.double)(cSamples), sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS),
-+		input_f0: (*C.double)(cInputF0), input_f0_count: C.int(len(inputF0)),
-+		f0: (*C.double)(cF0), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
-+	}
-+	if C.world_analyze(engine.pointer, &request, C.double(d4cThreshold), (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
-+		return worldFeatures{}, fmt.Errorf("WORLD analysis: %s", cString(errorBuffer))
-+	}
-+	copy(features.F0, unsafe.Slice((*float64)(cF0), len(features.F0)))
-+	copy(features.Spectrum, unsafe.Slice((*float64)(cSpectrum), len(features.Spectrum)))
-+	copy(features.Aperiodicity, unsafe.Slice((*float64)(cAP), len(features.Aperiodicity)))
-+	return features, nil
-+}
-+
-+func (engine *linuxWorldEngine) Synthesize(features worldFeatures, sampleRate int) ([]float64, error) {
-+	if err := validateWorldFeatures(features); err != nil {
-+		return nil, err
-+	}
-+	output := make([]float64, worldSynthesisLengthAt(features.Frames, sampleRate, features.periodMS()))
-+	errorBuffer := make([]byte, 512)
-+	cF0, cSpectrum := cBytes(features.F0), cBytes(features.Spectrum)
-+	cAP, cOutput := cBytes(features.Aperiodicity), cBytes(output)
-+	defer freePointers([]unsafe.Pointer{cF0, cSpectrum, cAP, cOutput})
-+	request := C.WorldSynthesis{
-+		f0: (*C.double)(cF0), frame_count: C.int(features.Frames), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
-+		fft_size: C.int(features.FFTSize), frame_period_ms: C.double(features.periodMS()), sample_rate: C.int(sampleRate), output: (*C.double)(cOutput), output_count: C.int(len(output)),
-+	}
-+	if C.world_synthesize(engine.pointer, &request, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
-+		return nil, fmt.Errorf("WORLD synthesis: %s", cString(errorBuffer))
-+	}
-+	copy(output, unsafe.Slice((*float64)(cOutput), len(output)))
-+	return output, nil
-+}
-diff --git a/internal/worldrender/world_engine_linux.go b/internal/worldrender/world_engine_linux.go
-deleted file mode 100644
-index e2da48d..0000000
+diff --git a/internal/worldrender/world_engine_linux.go b/internal/worldrender/world_engine_dlopen.go
+similarity index 99%
+rename from internal/worldrender/world_engine_linux.go
+rename to internal/worldrender/world_engine_dlopen.go
+index e2da48d..e5818cb 100644
 --- a/internal/worldrender/world_engine_linux.go
-+++ /dev/null
-@@ -1,123 +0,0 @@
++++ b/internal/worldrender/world_engine_dlopen.go
+@@ -1,4 +1,4 @@
 -//go:build linux && cgo
--
--package worldrender
--
--/*
--#cgo LDFLAGS: -ldl
--#include <dlfcn.h>
--#include <stdint.h>
--#include <stdio.h>
--#include <stdlib.h>
--
--typedef struct { int sample_count; int sample_rate; double frame_period_ms; int frame_count; int fft_size; } WorldShape;
--typedef struct { const double* samples; int sample_count; int sample_rate; double frame_period_ms; const double* input_f0; int input_f0_count; double* f0; double* spectrum; double* ap; } WorldAnalysis;
--typedef struct { const double* f0; int frame_count; const double* spectrum; const double* ap; int fft_size; double frame_period_ms; int sample_rate; double* output; int output_count; } WorldSynthesis;
--typedef int (*WorldShapeFn)(WorldShape*, char*, int);
--typedef int (*WorldAnalyzeFn)(const WorldAnalysis*, char*, int);
--typedef int (*WorldAnalyzeD4CFn)(const WorldAnalysis*, double, char*, int);
--typedef int (*WorldSynthesizeFn)(const WorldSynthesis*, char*, int);
--typedef struct { void* handle; WorldShapeFn shape; WorldAnalyzeFn analyze; WorldAnalyzeD4CFn analyze_d4c; WorldSynthesizeFn synthesize; } WorldEngine;
--
--static WorldEngine* world_open(const char* path, char* error, int capacity) {
--  WorldEngine* engine = (WorldEngine*)calloc(1, sizeof(WorldEngine));
--  if (!engine) return NULL;
--  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
--  if (!engine->handle) { snprintf(error, capacity, "%s", dlerror()); free(engine); return NULL; }
--#define LOAD(field, name) do { engine->field = (void*)dlsym(engine->handle, name); if (!engine->field) { snprintf(error, capacity, "missing %s", name); dlclose(engine->handle); free(engine); return NULL; } } while (0)
--  LOAD(shape, "UtauTTSWorldAnalysisShape");
--  LOAD(analyze, "UtauTTSWorldAnalyze");
--  LOAD(synthesize, "UtauTTSWorldSynthesize");
--#undef LOAD
--  engine->analyze_d4c = (WorldAnalyzeD4CFn)dlsym(engine->handle, "UtauTTSWorldAnalyzeD4C");
--  return engine;
--}
--static void world_close(WorldEngine* engine) { if (engine) { dlclose(engine->handle); free(engine); } }
--static int world_shape(WorldEngine* engine, WorldShape* request, char* error, int capacity) { return engine->shape(request, error, capacity); }
--static int world_analyze(WorldEngine* engine, const WorldAnalysis* request, double d4c_threshold, char* error, int capacity) {
--  if (d4c_threshold == 0) return engine->analyze(request, error, capacity);
--  if (!engine->analyze_d4c) { snprintf(error, capacity, "missing UtauTTSWorldAnalyzeD4C"); return 0; }
--  return engine->analyze_d4c(request, d4c_threshold, error, capacity);
--}
--static int world_synthesize(WorldEngine* engine, const WorldSynthesis* request, char* error, int capacity) { return engine->synthesize(request, error, capacity); }
--*/
--import "C"
--
--import (
--	"fmt"
--	"unsafe"
--)
--
--type linuxWorldEngine struct{ pointer *C.WorldEngine }
--
--func openWorldEngine(path string) (worldEngine, error) {
--	cPath := C.CString(path)
--	defer C.free(unsafe.Pointer(cPath))
--	errorBuffer := make([]byte, 512)
--	pointer := C.world_open(cPath, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer)))
--	if pointer == nil {
--		return nil, fmt.Errorf("load UtauTTS WORLD engine: %s", cString(errorBuffer))
--	}
--	return &linuxWorldEngine{pointer: pointer}, nil
--}
--
--func (engine *linuxWorldEngine) Close() error {
--	C.world_close(engine.pointer)
--	engine.pointer = nil
--	return nil
--}
--
--func (engine *linuxWorldEngine) Analyze(samples []float64, sampleRate int, inputF0 []float64) (worldFeatures, error) {
--	return engine.AnalyzeWith(samples, sampleRate, inputF0, worldFramePeriodMS, unitD4CThreshold)
--}
--
--func (engine *linuxWorldEngine) AnalyzeWith(samples []float64, sampleRate int, inputF0 []float64, frameMS, d4cThreshold float64) (worldFeatures, error) {
--	errorBuffer := make([]byte, 512)
--	shape := C.WorldShape{sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS)}
--	if C.world_shape(engine.pointer, &shape, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
--		return worldFeatures{}, fmt.Errorf("WORLD analysis shape: %s", cString(errorBuffer))
--	}
--	frames := int(shape.frame_count)
--	if len(inputF0) >= 2 {
--		frames = len(inputF0)
--	}
--	features := worldFeatures{Frames: frames, FFTSize: int(shape.fft_size), FramePeriodMS: frameMS}
--	bins := features.FFTSize/2 + 1
--	features.F0 = make([]float64, features.Frames)
--	features.Spectrum = make([]float64, features.Frames*bins)
--	features.Aperiodicity = make([]float64, features.Frames*bins)
--	cSamples, cInputF0, cF0 := cBytes(samples), cBytes(inputF0), cBytes(features.F0)
--	cSpectrum, cAP := cBytes(features.Spectrum), cBytes(features.Aperiodicity)
--	defer freePointers([]unsafe.Pointer{cSamples, cInputF0, cF0, cSpectrum, cAP})
--	request := C.WorldAnalysis{
--		samples: (*C.double)(cSamples), sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS),
--		input_f0: (*C.double)(cInputF0), input_f0_count: C.int(len(inputF0)),
--		f0: (*C.double)(cF0), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
--	}
--	if C.world_analyze(engine.pointer, &request, C.double(d4cThreshold), (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
--		return worldFeatures{}, fmt.Errorf("WORLD analysis: %s", cString(errorBuffer))
--	}
--	copy(features.F0, unsafe.Slice((*float64)(cF0), len(features.F0)))
--	copy(features.Spectrum, unsafe.Slice((*float64)(cSpectrum), len(features.Spectrum)))
--	copy(features.Aperiodicity, unsafe.Slice((*float64)(cAP), len(features.Aperiodicity)))
--	return features, nil
--}
--
--func (engine *linuxWorldEngine) Synthesize(features worldFeatures, sampleRate int) ([]float64, error) {
--	if err := validateWorldFeatures(features); err != nil {
--		return nil, err
--	}
--	output := make([]float64, worldSynthesisLengthAt(features.Frames, sampleRate, features.periodMS()))
--	errorBuffer := make([]byte, 512)
--	cF0, cSpectrum := cBytes(features.F0), cBytes(features.Spectrum)
--	cAP, cOutput := cBytes(features.Aperiodicity), cBytes(output)
--	defer freePointers([]unsafe.Pointer{cF0, cSpectrum, cAP, cOutput})
--	request := C.WorldSynthesis{
--		f0: (*C.double)(cF0), frame_count: C.int(features.Frames), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
--		fft_size: C.int(features.FFTSize), frame_period_ms: C.double(features.periodMS()), sample_rate: C.int(sampleRate), output: (*C.double)(cOutput), output_count: C.int(len(output)),
--	}
--	if C.world_synthesize(engine.pointer, &request, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
--		return nil, fmt.Errorf("WORLD synthesis: %s", cString(errorBuffer))
--	}
--	copy(output, unsafe.Slice((*float64)(cOutput), len(output)))
--	return output, nil
--}
++//go:build (linux || android) && cgo
+ 
+ package worldrender
+ 
 diff --git a/internal/worldrender/world_engine_unsupported.go b/internal/worldrender/world_engine_unsupported.go
 index 130e647..c5a04cc 100644
 --- a/internal/worldrender/world_engine_unsupported.go

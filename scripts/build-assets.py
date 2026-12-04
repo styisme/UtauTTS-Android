@@ -74,7 +74,12 @@ def main() -> None:
 
         models = os.path.join(data, "models")
         os.makedirs(models, exist_ok=True)
-        shutil.copy2(os.path.join(upstream, "models", MODEL_NAME), os.path.join(models, MODEL_NAME))
+        local_models = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+        for name in ("frame-intonation-tcn-v12.json", "frame-intonation-tcn-zh-v1.json", "frame-intonation-tcn-en-v1.json", "frame-intonation-tcn-ja-zh-v1.json", "frame-intonation-tcn-en-ja-v1.json"):
+            source = os.path.join(upstream, "models", name)
+            if not os.path.exists(source):
+                source = os.path.join(local_models, name)
+            shutil.copy2(source, os.path.join(models, name))
 
         runtime = os.path.join(data, "runtime")
         os.makedirs(runtime, exist_ok=True)
