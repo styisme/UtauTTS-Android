@@ -94,7 +94,7 @@ public class ChatActivity extends AppCompatActivity {
             {"ja", "ja-zh"},
             {"en", "en-arpasing"},
             {"zh", "zh-cvvc"},
-            // OpenUtau ENtoJA：先用 en-arpasing 得到 ARPAbet，再转假名交给 ja-kana
+            // OpenUtau ENtoJA：引擎内 en-arpasing → ARPAbet → 假名，保留英语重音
             {"ja", "en-ja"}
     };
 
@@ -1099,22 +1099,12 @@ public class ChatActivity extends AppCompatActivity {
                     continue;
                 }
                 String[] plan = currentPlan(card.text);
-                boolean enToJa = "en-ja".equals(plan[1]);
+                boolean cross = "en-ja".equals(plan[1]) || "ja-zh".equals(plan[1]);
                 String analyzeText = card.text;
                 String reading = card.reading == null ? "" : card.reading;
-                if (enToJa) {
-                    JSONObject arpaRequest = new JSONObject();
-                    arpaRequest.put("text", card.text);
-                    arpaRequest.put("language", "en");
-                    arpaRequest.put("phonemizer", "en-arpasing");
-                    arpaRequest.put("voicebank_id", bankId);
-                    String kana = EnglishToJapanese.fromArpabet(callOk("analyze", arpaRequest.toString())
-                            .getJSONObject("result").optString("reading", ""));
-                    if (!kana.isEmpty()) {
-                        reading = kana;
-                        analyzeText = kana;
-                    }
-                    plan = new String[]{"ja", "ja-kana"};
+                if (cross) {
+                    // 交叉语种从原文重解析，保留英语重音或中文四声。
+                    reading = "";
                 } else if (reading != null && !reading.isEmpty()
                         && "ja-kana".equals(plan[1])) {
                     // 编辑器保存的假名读音优先，避免重新分词后音素变化
@@ -1145,8 +1135,7 @@ public class ChatActivity extends AppCompatActivity {
                 utterance.put("mora_duration_ms", settings.mora);
                 utterance.put("pause_duration_ms", settings.pause);
                 utterance.put("intonation", settings.intonation);
-                boolean foreign = enToJa || "ja-zh".equals(plan[1]);
-                utterance.put("apply_pitch", !foreign);
+                utterance.put("apply_pitch", true);
                 String modelId = currentModelId();
                 if (modelId != null && !modelId.isEmpty()) {
                     utterance.put("model_id", modelId);
@@ -1640,32 +1629,16 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     /**
-     * 对特殊语言计划做请求预处理：
-     * - en-ja：调用引擎 en-arpasing 得到 ARPAbet，再转假名，改用 ja-kana；
-     * - ja-zh：日语声库唱中文时关闭自动语调（字形转假名后已丢四声，
-     *   再套日语 pitch 只会更怪）；zh-cvvc 保留自动语调，由引擎按拼音声调生成。
+     * en-ja / ja-zh 都由引擎原生处理：
+     * - en-ja 在引擎内用 en-arpasing 得到 ARPAbet，再转假名并保留英语重音；
+     * - ja-zh 在引擎内用中文 G2P 得到拼音四声，再逐音节转假名。
+     * 因此这里不再手工改 reading，也不关闭自动语调。
      */
     private String[] prepareRequest(JSONObject request, String text, String[] plan) throws JSONException {
-        if (plan != null && "en-ja".equals(plan[1])) {
-            try {
-                JSONObject analyze = new JSONObject();
-                analyze.put("text", text);
-                analyze.put("language", "en");
-                analyze.put("phonemizer", "en-arpasing");
-                JSONObject result = callOk("analyze", analyze.toString()).getJSONObject("result");
-                String kana = EnglishToJapanese.fromArpabet(result.optString("reading", ""));
-                if (!kana.isEmpty()) {
-                    request.put("reading", kana);
-                    request.put("apply_pitch", false);
-                    return new String[]{"ja", "ja-kana"};
-                }
-            } catch (Throwable ignored) {
-                // 英文 G2P 不可用时退回普通英文合成，至少不把英文硬塞进假名
-                return plan;
-            }
-        }
-        if (plan != null && "ja-zh".equals(plan[1])) {
-            request.put("apply_pitch", false);
+        if (plan != null && ("en-ja".equals(plan[1]) || "ja-zh".equals(plan[1]))) {
+            // 交叉语种必须让引擎从原文重新解析，才能拿到声调/重音；
+            // 旧的手工假名 reading 会把这些信息丢掉。
+            request.remove("reading");
         }
         return plan;
     }

@@ -12,8 +12,8 @@ android {
         applicationId = "org.utautts.mobile"
         minSdk = 21
         targetSdk = 35
-        versionCode = 11200
-        versionName = "1.12.0"
+        versionCode = 11300
+        versionName = "1.13.0"
     }
 
     signingConfigs {

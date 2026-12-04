@@ -413,27 +413,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 現在の選択（自動ならテキストから判定）を language / phonemizer の組で返す。 */
-    /** 与对话页相同：en-ja 先转 ARPAbet→假名；中文计划关闭自动语调。 */
+    /** 交叉语种由引擎原生解析：en-ja 保留英语重音，ja-zh 保留中文四声。 */
     private String[] prepareRequest(JSONObject request, String text, String[] plan) throws JSONException {
-        if (plan != null && "en-ja".equals(plan[1])) {
-            try {
-                JSONObject analyze = new JSONObject();
-                analyze.put("text", text);
-                analyze.put("language", "en");
-                analyze.put("phonemizer", "en-arpasing");
-                JSONObject result = callOk("analyze", analyze.toString()).getJSONObject("result");
-                String kana = EnglishToJapanese.fromArpabet(result.optString("reading", ""));
-                if (!kana.isEmpty()) {
-                    request.put("reading", kana);
-                    request.put("apply_pitch", false);
-                    return new String[]{"ja", "ja-kana"};
-                }
-            } catch (Throwable ignored) {
-                return plan;
-            }
-        }
-        if (plan != null && "ja-zh".equals(plan[1])) {
-            request.put("apply_pitch", false);
+        if (plan != null && ("en-ja".equals(plan[1]) || "ja-zh".equals(plan[1]))) {
+            request.remove("reading");
         }
         return plan;
     }
@@ -755,8 +738,7 @@ public class MainActivity extends AppCompatActivity {
                     utterance.put("mora_duration_ms", settings.mora);
                     utterance.put("pause_duration_ms", settings.pause);
                     utterance.put("intonation", settings.intonation);
-                    boolean foreign = "ja-zh".equals(plan[1]) || "en-ja".equals(plan[1]);
-                    utterance.put("apply_pitch", !foreign);
+                    utterance.put("apply_pitch", true);
                     JSONObject analyzeRequest = new JSONObject();
                     analyzeRequest.put("text", reading.isEmpty() ? text : reading);
                     analyzeRequest.put("language", plan[0]);

@@ -134,8 +134,224 @@ index 0000000..38207db
 +}
 +
 +func main() {}
+diff --git a/internal/enja/enja.go b/internal/enja/enja.go
+new file mode 100644
+index 0000000..924c1ea
+--- /dev/null
++++ b/internal/enja/enja.go
+@@ -0,0 +1,188 @@
++// Package enja は英語の ARPAbet 読みを日本語のかな読みへ変換する。
++// Android 側の EnglishToJapanese.java と同じ置換表を持ち、英語音源ではなく
++// 日本語音源で歌わせるときの読みと語彙ストレスをエンジン内で作る。
++package enja
++
++import (
++	"strings"
++
++	"github.com/yh2237/UtauTTS/internal/g2p/en"
++)
++
++// Segment は英語1音節（または語末の子音群）に対応するかなとストレス。
++type Segment struct {
++	Kana        string
++	Stress      int
++	StressKnown bool
++	Pause       bool
++}
++
++var vowels = map[string]string{
++	"aa": "あ", "ae": "え", "ah": "あ", "ax": "あ", "ao": "お",
++	"aw": "あう", "ay": "あい", "eh": "え", "er": "あ", "ey": "えい",
++	"ih": "い", "iy": "い", "ow": "おう", "oy": "おい", "uh": "う",
++	"uw": "う", "a": "あ", "e": "え", "i": "い", "o": "お", "u": "う",
++}
++
++var consonants = map[string]string{
++	"b": "ぶ", "by": "び", "ch": "ち", "d": "ど", "dh": "ず", "dr": "じ",
++	"dx": "ら", "f": "ふ", "g": "ぐ", "gy": "ぎ", "h": "ほ", "hh": "ほ",
++	"hy": "ひ", "j": "じ", "jh": "じ", "k": "く", "ky": "き", "l": "る",
++	"m": "む", "my": "み", "n": "ん", "ng": "ん", "ny": "に", "p": "ぷ",
++	"py": "ぴ", "q": "く", "r": "う", "ry": "り", "s": "す", "sh": "し",
++	"t": "と", "th": "す", "tr": "ち", "ts": "つ", "v": "ヴ", "w": "う",
++	"y": "い", "z": "ず", "zh": "し",
++}
++
++var cv = map[string]string{
++	"k:a": "か", "k:i": "き", "k:u": "く", "k:e": "け", "k:o": "こ",
++	"g:a": "が", "g:i": "ぎ", "g:u": "ぐ", "g:e": "げ", "g:o": "ご",
++	"s:a": "さ", "s:i": "し", "s:u": "す", "s:e": "せ", "s:o": "そ",
++	"z:a": "ざ", "z:i": "じ", "z:u": "ず", "z:e": "ぜ", "z:o": "ぞ",
++	"t:a": "た", "t:i": "ち", "t:u": "つ", "t:e": "て", "t:o": "と",
++	"d:a": "だ", "d:i": "ぢ", "d:u": "づ", "d:e": "で", "d:o": "ど",
++	"n:a": "な", "n:i": "に", "n:u": "ぬ", "n:e": "ね", "n:o": "の",
++	"h:a": "は", "h:i": "ひ", "h:u": "ふ", "h:e": "へ", "h:o": "ほ",
++	"hh:a": "は", "hh:i": "ひ", "hh:u": "ふ", "hh:e": "へ", "hh:o": "ほ",
++	"b:a": "ば", "b:i": "び", "b:u": "ぶ", "b:e": "べ", "b:o": "ぼ",
++	"p:a": "ぱ", "p:i": "ぴ", "p:u": "ぷ", "p:e": "ぺ", "p:o": "ぽ",
++	"m:a": "ま", "m:i": "み", "m:u": "む", "m:e": "め", "m:o": "も",
++	"r:a": "ら", "r:i": "り", "r:u": "る", "r:e": "れ", "r:o": "ろ",
++	"l:a": "ら", "l:i": "り", "l:u": "る", "l:e": "れ", "l:o": "ろ",
++	"y:a": "や", "y:i": "い", "y:u": "ゆ", "y:e": "いぇ", "y:o": "よ",
++	"w:a": "わ", "w:i": "うぃ", "w:u": "う", "w:e": "うぇ", "w:o": "を",
++	"sh:i": "し", "ch:i": "ち", "ts:u": "つ", "j:i": "じ", "jh:i": "じ",
++	"th:a": "さ", "th:i": "し", "th:u": "す", "th:e": "せ", "th:o": "そ",
++	"dh:a": "ざ", "dh:i": "じ", "dh:u": "ず", "dh:e": "ぜ", "dh:o": "ぞ",
++	"v:a": "ヴぁ", "v:i": "ヴぃ", "v:u": "ヴ", "v:e": "ヴぇ", "v:o": "ヴぉ",
++	"f:a": "ふぁ", "f:i": "ふぃ", "f:u": "ふ", "f:e": "ふぇ", "f:o": "ふぉ",
++}
++
++var specialCV = map[string]string{
++	"ky:a": "きゃ", "ky:u": "きゅ", "ky:o": "きょ",
++	"gy:a": "ぎゃ", "gy:u": "ぎゅ", "gy:o": "ぎょ",
++	"sh:a": "しゃ", "sh:u": "しゅ", "sh:o": "しょ",
++	"ch:a": "ちゃ", "ch:u": "ちゅ", "ch:o": "ちょ",
++	"ts:a": "つぁ", "ts:i": "つぃ", "ts:e": "つぇ", "ts:o": "つぉ",
++	"ny:a": "にゃ", "ny:u": "にゅ", "ny:o": "にょ",
++	"hy:a": "ひゃ", "hy:u": "ひゅ", "hy:o": "ひょ",
++	"by:a": "びゃ", "by:u": "びゅ", "by:o": "びょ",
++	"py:a": "ぴゃ", "py:u": "ぴゅ", "py:o": "ぴょ",
++	"my:a": "みゃ", "my:u": "みゅ", "my:o": "みょ",
++	"ry:a": "りゃ", "ry:u": "りゅ", "ry:o": "りょ",
++}
++
++// FromARPAbet は en-arpasing の reading（例 "HH AH0 L OW1"）を
++// かなセグメント列へ変換する。語境界の "|" は読みを分けるだけで休止にはしない。
++func FromARPAbet(reading string) []Segment {
++	var result []Segment
++	for _, word := range strings.Split(reading, "|") {
++		fields := strings.Fields(word)
++		if len(fields) == 0 {
++			continue
++		}
++		var pending []string
++		for _, raw := range fields {
++			symbol := en.NormalizeARPAbet(raw)
++			if symbol == "" {
++				continue
++			}
++			if symbol == "sp" || symbol == "punc" {
++				result = appendConsonants(result, pending)
++				pending = nil
++				result = append(result, Segment{Pause: true})
++				continue
++			}
++			if vowel, ok := vowels[symbol]; ok {
++				kana := consonantVowel(pending, vowel)
++				pending = nil
++				result = append(result, Segment{
++					Kana: kana, Stress: en.ARPAbetStress(raw), StressKnown: en.ARPAbetHasStress(raw),
++				})
++				continue
++			}
++			if _, ok := consonants[symbol]; ok {
++				pending = append(pending, symbol)
++			}
++		}
++		result = appendConsonants(result, pending)
++	}
++	return result
++}
++
++func appendConsonants(result []Segment, pending []string) []Segment {
++	for _, symbol := range pending {
++		if kana := consonants[symbol]; kana != "" {
++			result = append(result, Segment{Kana: kana})
++		}
++	}
++	return result
++}
++
++func consonantVowel(cluster []string, vowel string) string {
++	if len(cluster) == 0 {
++		return vowel
++	}
++	key := vowelKey(vowel)
++	parts := []rune(vowel)
++	rest := ""
++	if len(parts) > 1 {
++		rest = string(parts[1:])
++	}
++	if key == "" {
++		first := string(parts[:1])
++		var builder strings.Builder
++		for _, consonant := range cluster[:len(cluster)-1] {
++			builder.WriteString(consonants[consonant])
++		}
++		builder.WriteString(consonantVowel(cluster[len(cluster)-1:], first))
++		builder.WriteString(rest)
++		return builder.String()
++	}
++	if len(cluster) > 0 {
++		if special := specialCV[join(cluster)+":"+key]; special != "" {
++			return special + rest
++		}
++	}
++	last := cluster[len(cluster)-1]
++	if direct := cv[last+":"+key]; direct != "" {
++		var builder strings.Builder
++		for _, consonant := range cluster[:len(cluster)-1] {
++			builder.WriteString(consonants[consonant])
++		}
++		builder.WriteString(direct)
++		builder.WriteString(rest)
++		return builder.String()
++	}
++	var builder strings.Builder
++	for _, consonant := range cluster {
++		builder.WriteString(consonants[consonant])
++	}
++	builder.WriteString(vowel)
++	return builder.String()
++}
++
++func vowelKey(vowel string) string {
++	switch vowel {
++	case "あ", "あい", "あう":
++		return "a"
++	case "い", "いぇ":
++		return "i"
++	case "う", "うぃ", "うぇ":
++		return "u"
++	case "え", "えい":
++		return "e"
++	case "お", "おう", "おい":
++		return "o"
++	default:
++		return ""
++	}
++}
++
++func join(items []string) string {
++	var builder strings.Builder
++	for _, item := range items {
++		builder.WriteString(item)
++	}
++	return builder.String()
++}
+diff --git a/internal/enja/enja_test.go b/internal/enja/enja_test.go
+new file mode 100644
+index 0000000..044852c
+--- /dev/null
++++ b/internal/enja/enja_test.go
+@@ -0,0 +1,16 @@
++package enja
++
++import "testing"
++
++func TestFromARPAbetKeepsStressBySyllable(t *testing.T) {
++	segments := FromARPAbet("HH AH0 L OW1")
++	if len(segments) != 2 {
++		t.Fatalf("segments = %#v", segments)
++	}
++	if segments[0].Kana != "は" || segments[0].Stress != 0 || !segments[0].StressKnown {
++		t.Fatalf("first = %#v", segments[0])
++	}
++	if segments[1].Kana != "ろう" || segments[1].Stress != 1 || !segments[1].StressKnown {
++		t.Fatalf("second = %#v", segments[1])
++	}
++}
 diff --git a/internal/g2p/ja/analyzer.go b/internal/g2p/ja/analyzer.go
-index de20185..7a539e7 100644
+index de20185..5718ff5 100644
 --- a/internal/g2p/ja/analyzer.go
 +++ b/internal/g2p/ja/analyzer.go
 @@ -7,6 +7,7 @@ import (
@@ -146,33 +362,217 @@ index de20185..7a539e7 100644
  )
  
  type analyzer struct{}
-@@ -17,7 +18,9 @@ func init() {
+@@ -17,7 +18,13 @@ func init() {
  
  func (analyzer) Language() string          { return linguistics.LanguageJapanese }
  func (analyzer) DefaultPhonemizer() string { return linguistics.PhonemizerJapanese }
 -func (analyzer) Phonemizers() []string     { return []string{linguistics.PhonemizerJapanese} }
 +func (analyzer) Phonemizers() []string {
-+	return []string{linguistics.PhonemizerJapanese, linguistics.PhonemizerJapaneseZh}
++	return []string{
++		linguistics.PhonemizerJapanese,
++		linguistics.PhonemizerJapaneseZh,
++		linguistics.PhonemizerEnglishJapanese,
++	}
 +}
  func (analyzer) Normalize(text string) string {
  	return text
  }
-@@ -27,10 +30,14 @@ func (analyzer) Analyze(ctx context.Context, input g2p.Input) (linguistics.Utter
+@@ -27,10 +34,22 @@ func (analyzer) Analyze(ctx context.Context, input g2p.Input) (linguistics.Utter
  	if phonemizer == "" {
  		phonemizer = linguistics.PhonemizerJapanese
  	}
 -	if phonemizer != linguistics.PhonemizerJapanese {
-+	if phonemizer != linguistics.PhonemizerJapanese && phonemizer != linguistics.PhonemizerJapaneseZh {
++	if phonemizer != linguistics.PhonemizerJapanese &&
++		phonemizer != linguistics.PhonemizerJapaneseZh &&
++		phonemizer != linguistics.PhonemizerEnglishJapanese {
  		return linguistics.Utterance{}, fmt.Errorf("unsupported phonemizer %q for language %q", phonemizer, linguistics.LanguageJapanese)
  	}
++	if phonemizer == linguistics.PhonemizerEnglishJapanese {
++		return analyzeEnglishJapanese(input)
++	}
  	reading := input.Reading
 +	if phonemizer == linguistics.PhonemizerJapaneseZh && strings.TrimSpace(reading) == "" {
++		if parsed, err := analyzeChineseJapanese(input); err == nil {
++			return parsed, nil
++		}
 +		// 漢字は拼音経由でかなへ、既存のかな・英字はそのまま残す。
 +		reading = zhja.ToKana(input.Text)
 +	}
  	if strings.TrimSpace(reading) == "" {
  		var err error
  		reading, err = ToKanaWithDictionary(input.Text, input.Dictionary)
+diff --git a/internal/g2p/ja/cross.go b/internal/g2p/ja/cross.go
+new file mode 100644
+index 0000000..4c37663
+--- /dev/null
++++ b/internal/g2p/ja/cross.go
+@@ -0,0 +1,110 @@
++package ja
++
++import (
++	"fmt"
++	"strings"
++
++	"github.com/yh2237/UtauTTS/internal/enja"
++	"github.com/yh2237/UtauTTS/internal/g2p"
++	"github.com/yh2237/UtauTTS/internal/g2p/en"
++	"github.com/yh2237/UtauTTS/internal/g2p/zh"
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/zhja"
++)
++
++// analyzeChineseJapanese は中国語の文をピンイン解析してから、1音節ずつかなへ変換する。
++// zh の解析結果を使うことで、四声だけでなく三声変調・不/一の変調も保てる。
++func analyzeChineseJapanese(input g2p.Input) (linguistics.Utterance, error) {
++	parsed, err := zh.Parse(input.Text, "", input.Dictionary)
++	if err != nil {
++		return linguistics.Utterance{}, err
++	}
++	tones := zh.SurfaceTones(parsed.Morae)
++	var reading strings.Builder
++	var morae []linguistics.Mora
++	group := 0
++	for index, source := range parsed.Morae {
++		if source.Pause {
++			reading.WriteString("、")
++			if len(morae) > 0 && !morae[len(morae)-1].Pause {
++				morae = append(morae, linguistics.Mora{Pause: true})
++			}
++			continue
++		}
++		kana, ok := zhja.SyllableToKana(source.Text)
++		if !ok {
++			continue
++		}
++		part, err := linguistics.ParseKana(kana)
++		if err != nil {
++			return linguistics.Utterance{}, fmt.Errorf("parse ja-zh kana %q: %w", kana, err)
++		}
++		for partIndex := range part {
++			part[partIndex].Tone = tones[index]
++			part[partIndex].WordIndex = group
++			part[partIndex].WordEnd = partIndex == len(part)-1
++			part[partIndex].SourceText = source.SourceText
++		}
++		reading.WriteString(kana)
++		morae = append(morae, part...)
++		group++
++	}
++	if len(morae) == 0 {
++		return linguistics.Utterance{}, fmt.Errorf("ja-zh produced no morae")
++	}
++	return linguistics.Utterance{
++		Language:   linguistics.LanguageJapanese,
++		Phonemizer: linguistics.PhonemizerJapaneseZh,
++		Text:       input.Text,
++		Reading:    reading.String(),
++		Morae:      morae,
++	}, nil
++}
++
++// analyzeEnglishJapanese は en-arpasing の ARPAbet を enja でかなへ直し、
++// 英語の語彙ストレスをかなモーラへ引き継ぐ。
++func analyzeEnglishJapanese(input g2p.Input) (linguistics.Utterance, error) {
++	english, err := en.Parse(linguistics.PhonemizerEnglish, input.Text, input.Reading, input.Dictionary)
++	if err != nil {
++		return linguistics.Utterance{}, err
++	}
++	segments := enja.FromARPAbet(english.Reading)
++	var reading strings.Builder
++	var morae []linguistics.Mora
++	group := 0
++	for _, segment := range segments {
++		if segment.Pause {
++			reading.WriteString("、")
++			if len(morae) > 0 && !morae[len(morae)-1].Pause {
++				morae = append(morae, linguistics.Mora{Pause: true})
++			}
++			continue
++		}
++		if segment.Kana == "" {
++			continue
++		}
++		part, err := linguistics.ParseKana(segment.Kana)
++		if err != nil {
++			return linguistics.Utterance{}, fmt.Errorf("parse en-ja kana %q: %w", segment.Kana, err)
++		}
++		for partIndex := range part {
++			part[partIndex].Stress = segment.Stress
++			part[partIndex].StressKnown = segment.StressKnown
++			part[partIndex].WordIndex = group
++			part[partIndex].WordEnd = partIndex == len(part)-1
++		}
++		reading.WriteString(segment.Kana)
++		morae = append(morae, part...)
++		group++
++	}
++	if len(morae) == 0 {
++		return linguistics.Utterance{}, fmt.Errorf("en-ja produced no morae")
++	}
++	return linguistics.Utterance{
++		Language:   linguistics.LanguageJapanese,
++		Phonemizer: linguistics.PhonemizerEnglishJapanese,
++		Text:       input.Text,
++		Reading:    reading.String(),
++		Morae:      morae,
++	}, nil
++}
+diff --git a/internal/g2p/ja/cross_test.go b/internal/g2p/ja/cross_test.go
+new file mode 100644
+index 0000000..ea809da
+--- /dev/null
++++ b/internal/g2p/ja/cross_test.go
+@@ -0,0 +1,50 @@
++package ja
++
++import (
++	"context"
++	"testing"
++
++	"github.com/yh2237/UtauTTS/internal/g2p"
++)
++
++func TestChineseJapaneseKeepsToneGroups(t *testing.T) {
++	utterance, err := g2p.Analyze(context.Background(), "ja", g2p.Input{Text: "你好", Phonemizer: "ja-zh"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if utterance.Reading != "にはお" {
++		t.Fatalf("reading = %q", utterance.Reading)
++	}
++	if len(utterance.Morae) != 3 {
++		t.Fatalf("morae = %#v", utterance.Morae)
++	}
++	wantTones := []int{2, 3, 3}
++	wantGroups := []int{0, 1, 1}
++	for i, mora := range utterance.Morae {
++		if mora.Tone != wantTones[i] || mora.WordIndex != wantGroups[i] {
++			t.Fatalf("mora[%d] = %#v", i, mora)
++		}
++	}
++}
++
++func TestEnglishJapaneseKeepsStressGroups(t *testing.T) {
++	utterance, err := g2p.Analyze(context.Background(), "ja", g2p.Input{Text: "hello", Phonemizer: "en-ja"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if utterance.Phonemizer != "en-ja" || len(utterance.Morae) < 2 {
++		t.Fatalf("utterance = %#v", utterance)
++	}
++	if utterance.Morae[0].Stress != 0 || utterance.Morae[0].WordIndex != 0 {
++		t.Fatalf("first = %#v", utterance.Morae[0])
++	}
++	foundPrimary := false
++	for _, mora := range utterance.Morae {
++		if mora.Stress == 1 && mora.WordIndex == 1 {
++			foundPrimary = true
++		}
++	}
++	if !foundPrimary {
++		t.Fatalf("no primary stress group: %#v", utterance.Morae)
++	}
++}
 diff --git a/internal/g2p/ja/zh_test.go b/internal/g2p/ja/zh_test.go
 new file mode 100644
 index 0000000..4ff21ae
@@ -208,20 +608,24 @@ index 0000000..4ff21ae
 +	}
 +}
 diff --git a/internal/linguistics/language.go b/internal/linguistics/language.go
-index c7cc3d5..7d787fa 100644
+index c7cc3d5..a0255b8 100644
 --- a/internal/linguistics/language.go
 +++ b/internal/linguistics/language.go
-@@ -9,7 +9,9 @@ const (
+@@ -9,8 +9,12 @@ const (
  	LanguageSpanish    = "es"
  	LanguagePortuguese = "pt"
  
 -	PhonemizerJapanese     = "ja-kana"
+-	PhonemizerEnglish      = "en-arpasing"
 +	PhonemizerJapanese = "ja-kana"
 +	// PhonemizerJapaneseZh は中国語（漢字）を日本語かな読みへ変換して歌わせる。
 +	PhonemizerJapaneseZh   = "ja-zh"
- 	PhonemizerEnglish      = "en-arpasing"
++	// PhonemizerEnglishJapanese は英語をARPAbet経由で日本語かなへ変換して歌わせる。
++	PhonemizerEnglishJapanese = "en-ja"
++	PhonemizerEnglish         = "en-arpasing"
  	PhonemizerEnglishDelta = "en-delta"
  	PhonemizerEnglishVCCV  = "en-vccv"
+ 	PhonemizerEnglishCV    = "en-cv"
 diff --git a/internal/native/engine.go b/internal/native/engine.go
 index c060276..b480536 100644
 --- a/internal/native/engine.go
@@ -283,25 +687,219 @@ index 0000000..1156fd8
 +		os.Setenv("HOME", config.CacheDir)
 +	}
 +}
-diff --git a/internal/openjtalk/engine_cgo.go b/internal/openjtalk/engine_dlopen.go
-similarity index 97%
-rename from internal/openjtalk/engine_cgo.go
-rename to internal/openjtalk/engine_dlopen.go
-index ca0edb2..07a8726 100644
+diff --git a/internal/openjtalk/engine_cgo.go b/internal/openjtalk/engine_cgo.go
+deleted file mode 100644
+index ca0edb2..0000000
 --- a/internal/openjtalk/engine_cgo.go
-+++ b/internal/openjtalk/engine_dlopen.go
-@@ -1,9 +1,10 @@
++++ /dev/null
+@@ -1,100 +0,0 @@
 -//go:build (linux || darwin) && cgo
+-
+-package openjtalk
+-
+-/*
+-#cgo linux LDFLAGS: -ldl
+-#include <dlfcn.h>
+-#include <stdlib.h>
+-
+-typedef int (*OpenJTalkInitFn)(const char*);
+-typedef int (*OpenJTalkRunFn)(const char*, char*, int);
+-typedef const char* (*OpenJTalkErrorFn)(void);
+-typedef void (*OpenJTalkCloseFn)(void);
+-typedef struct { void* handle; OpenJTalkInitFn initialize; OpenJTalkRunFn run; OpenJTalkErrorFn error; OpenJTalkCloseFn release; } OpenJTalkEngine;
+-
+-static OpenJTalkEngine* openjtalk_open(const char* path, const char** message) {
+-  OpenJTalkEngine* engine = (OpenJTalkEngine*)calloc(1, sizeof(OpenJTalkEngine));
+-  if (!engine) { *message = "out of memory"; return NULL; }
+-  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+-  if (!engine->handle) { *message = dlerror(); free(engine); return NULL; }
+-  engine->initialize = (OpenJTalkInitFn)dlsym(engine->handle, "UtauTTSOpenJTalkInit");
+-  engine->run = (OpenJTalkRunFn)dlsym(engine->handle, "UtauTTSOpenJTalkRun");
+-  engine->error = (OpenJTalkErrorFn)dlsym(engine->handle, "UtauTTSOpenJTalkError");
+-  if (!engine->initialize || !engine->run || !engine->error) {
+-    *message = "missing UtauTTSOpenJTalk exports";
+-    dlclose(engine->handle);
+-    free(engine);
+-    return NULL;
+-  }
+-  engine->release = (OpenJTalkCloseFn)dlsym(engine->handle, "UtauTTSOpenJTalkClose");
+-  return engine;
+-}
+-static void openjtalk_close(OpenJTalkEngine* engine) {
+-  if (engine->release) engine->release();
+-  dlclose(engine->handle);
+-  free(engine);
+-}
+-static int openjtalk_init(OpenJTalkEngine* engine, const char* dictionary) { return engine->initialize(dictionary); }
+-static int openjtalk_run(OpenJTalkEngine* engine, const char* text, char* output, int capacity) { return engine->run(text, output, capacity); }
+-static const char* openjtalk_error(OpenJTalkEngine* engine) { return engine->error(); }
+-*/
+-import "C"
+-
+-import (
+-	"errors"
+-	"fmt"
+-	"unsafe"
+-)
+-
+-type cgoEngine struct{ pointer *C.OpenJTalkEngine }
+-
+-func openNativeEngine(path string) (nativeEngine, error) {
+-	cPath := C.CString(path)
+-	defer C.free(unsafe.Pointer(cPath))
+-	var message *C.char
+-	pointer := C.openjtalk_open(cPath, &message)
+-	if pointer == nil {
+-		return nil, errors.New(C.GoString(message))
+-	}
+-	return &cgoEngine{pointer: pointer}, nil
+-}
+-
+-func (engine *cgoEngine) load(dictionary string) error {
+-	cDictionary := C.CString(dictionary)
+-	defer C.free(unsafe.Pointer(cDictionary))
+-	if C.openjtalk_init(engine.pointer, cDictionary) == 0 {
+-		return engine.err()
+-	}
+-	return nil
+-}
+-
+-func (engine *cgoEngine) run(text string) (string, error) {
+-	cText := C.CString(text)
+-	defer C.free(unsafe.Pointer(cText))
+-	capacity := len(text)*64 + 4096
+-	for range 2 {
+-		output := C.malloc(C.size_t(capacity))
+-		written := int(C.openjtalk_run(engine.pointer, cText, (*C.char)(output), C.int(capacity)))
+-		if written > 0 {
+-			result := C.GoStringN((*C.char)(output), C.int(written))
+-			C.free(output)
+-			return result, nil
+-		}
+-		C.free(output)
+-		if written == 0 {
+-			return "", engine.err()
+-		}
+-		capacity = -written
+-	}
+-	return "", errors.New("Open JTalk output buffer is too small")
+-}
+-
+-func (engine *cgoEngine) close() {
+-	C.openjtalk_close(engine.pointer)
+-	engine.pointer = nil
+-}
+-
+-func (engine *cgoEngine) err() error {
+-	return fmt.Errorf("Open JTalk: %s", C.GoString(C.openjtalk_error(engine.pointer)))
+-}
+diff --git a/internal/openjtalk/engine_dlopen.go b/internal/openjtalk/engine_dlopen.go
+new file mode 100644
+index 0000000..07a8726
+--- /dev/null
++++ b/internal/openjtalk/engine_dlopen.go
+@@ -0,0 +1,101 @@
 +//go:build (linux || darwin || android) && cgo
- 
- package openjtalk
- 
- /*
- #cgo linux LDFLAGS: -ldl
++
++package openjtalk
++
++/*
++#cgo linux LDFLAGS: -ldl
 +#cgo android LDFLAGS: -ldl
- #include <dlfcn.h>
- #include <stdlib.h>
- 
++#include <dlfcn.h>
++#include <stdlib.h>
++
++typedef int (*OpenJTalkInitFn)(const char*);
++typedef int (*OpenJTalkRunFn)(const char*, char*, int);
++typedef const char* (*OpenJTalkErrorFn)(void);
++typedef void (*OpenJTalkCloseFn)(void);
++typedef struct { void* handle; OpenJTalkInitFn initialize; OpenJTalkRunFn run; OpenJTalkErrorFn error; OpenJTalkCloseFn release; } OpenJTalkEngine;
++
++static OpenJTalkEngine* openjtalk_open(const char* path, const char** message) {
++  OpenJTalkEngine* engine = (OpenJTalkEngine*)calloc(1, sizeof(OpenJTalkEngine));
++  if (!engine) { *message = "out of memory"; return NULL; }
++  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
++  if (!engine->handle) { *message = dlerror(); free(engine); return NULL; }
++  engine->initialize = (OpenJTalkInitFn)dlsym(engine->handle, "UtauTTSOpenJTalkInit");
++  engine->run = (OpenJTalkRunFn)dlsym(engine->handle, "UtauTTSOpenJTalkRun");
++  engine->error = (OpenJTalkErrorFn)dlsym(engine->handle, "UtauTTSOpenJTalkError");
++  if (!engine->initialize || !engine->run || !engine->error) {
++    *message = "missing UtauTTSOpenJTalk exports";
++    dlclose(engine->handle);
++    free(engine);
++    return NULL;
++  }
++  engine->release = (OpenJTalkCloseFn)dlsym(engine->handle, "UtauTTSOpenJTalkClose");
++  return engine;
++}
++static void openjtalk_close(OpenJTalkEngine* engine) {
++  if (engine->release) engine->release();
++  dlclose(engine->handle);
++  free(engine);
++}
++static int openjtalk_init(OpenJTalkEngine* engine, const char* dictionary) { return engine->initialize(dictionary); }
++static int openjtalk_run(OpenJTalkEngine* engine, const char* text, char* output, int capacity) { return engine->run(text, output, capacity); }
++static const char* openjtalk_error(OpenJTalkEngine* engine) { return engine->error(); }
++*/
++import "C"
++
++import (
++	"errors"
++	"fmt"
++	"unsafe"
++)
++
++type cgoEngine struct{ pointer *C.OpenJTalkEngine }
++
++func openNativeEngine(path string) (nativeEngine, error) {
++	cPath := C.CString(path)
++	defer C.free(unsafe.Pointer(cPath))
++	var message *C.char
++	pointer := C.openjtalk_open(cPath, &message)
++	if pointer == nil {
++		return nil, errors.New(C.GoString(message))
++	}
++	return &cgoEngine{pointer: pointer}, nil
++}
++
++func (engine *cgoEngine) load(dictionary string) error {
++	cDictionary := C.CString(dictionary)
++	defer C.free(unsafe.Pointer(cDictionary))
++	if C.openjtalk_init(engine.pointer, cDictionary) == 0 {
++		return engine.err()
++	}
++	return nil
++}
++
++func (engine *cgoEngine) run(text string) (string, error) {
++	cText := C.CString(text)
++	defer C.free(unsafe.Pointer(cText))
++	capacity := len(text)*64 + 4096
++	for range 2 {
++		output := C.malloc(C.size_t(capacity))
++		written := int(C.openjtalk_run(engine.pointer, cText, (*C.char)(output), C.int(capacity)))
++		if written > 0 {
++			result := C.GoStringN((*C.char)(output), C.int(written))
++			C.free(output)
++			return result, nil
++		}
++		C.free(output)
++		if written == 0 {
++			return "", engine.err()
++		}
++		capacity = -written
++	}
++	return "", errors.New("Open JTalk output buffer is too small")
++}
++
++func (engine *cgoEngine) close() {
++	C.openjtalk_close(engine.pointer)
++	engine.pointer = nil
++}
++
++func (engine *cgoEngine) err() error {
++	return fmt.Errorf("Open JTalk: %s", C.GoString(C.openjtalk_error(engine.pointer)))
++}
 diff --git a/internal/openjtalk/engine_unsupported.go b/internal/openjtalk/engine_unsupported.go
 index db5b521..d11c3ed 100644
 --- a/internal/openjtalk/engine_unsupported.go
@@ -311,6 +909,66 @@ index db5b521..d11c3ed 100644
 +//go:build !js && !windows && !((linux || darwin || android) && cgo)
  
  package openjtalk
+ 
+diff --git a/internal/phonemizer/englishjapanese.go b/internal/phonemizer/englishjapanese.go
+new file mode 100644
+index 0000000..3c20113
+--- /dev/null
++++ b/internal/phonemizer/englishjapanese.go
+@@ -0,0 +1,20 @@
++package phonemizer
++
++import (
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/voicebank"
++)
++
++// englishJapanesePhonemizer は英語を ARPAbet 経由でかなへ直し、
++// 日本語音源のエイリアスで歌わせる。追加ヒントは日本語と同じで不要。
++type englishJapanesePhonemizer struct{}
++
++func init() {
++	RegisterExtra(englishJapanesePhonemizer{})
++}
++
++func (englishJapanesePhonemizer) ID() string       { return linguistics.PhonemizerEnglishJapanese }
++func (englishJapanesePhonemizer) Language() string { return linguistics.LanguageJapanese }
++func (englishJapanesePhonemizer) Aliases(_ linguistics.Utterance, _ voicebank.PresampConfig) ([]voicebank.AliasHints, error) {
++	return nil, nil
++}
+diff --git a/internal/phonemizer/phonemizer.go b/internal/phonemizer/phonemizer.go
+index f46d68d..6ef7871 100644
+--- a/internal/phonemizer/phonemizer.go
++++ b/internal/phonemizer/phonemizer.go
+@@ -25,6 +25,16 @@ var (
+ 
+ // Registerは波形合成用の発音変換器を登録する。重複IDや空IDではpanicする。
+ func Register(p Phonemizer) {
++	register(p, true)
++}
++
++// RegisterExtraは言語の既定にはしない変換器を登録する。
++// en-ja のように同じ言語の補助的な発音形式に使う。
++func RegisterExtra(p Phonemizer) {
++	register(p, false)
++}
++
++func register(p Phonemizer, setDefault bool) {
+ 	if p == nil {
+ 		panic("phonemizer: nil phonemizer")
+ 	}
+@@ -39,8 +49,10 @@ func Register(p Phonemizer) {
+ 		panic(fmt.Sprintf("phonemizer: duplicate id %q", id))
+ 	}
+ 	registryByID[id] = p
+-	if _, exists := defaultByLang[lang]; !exists {
+-		defaultByLang[lang] = p
++	if setDefault {
++		if _, exists := defaultByLang[lang]; !exists {
++			defaultByLang[lang] = p
++		}
+ 	}
+ }
  
 diff --git a/internal/phonemizer/zhjapanese.go b/internal/phonemizer/zhjapanese.go
 new file mode 100644
@@ -339,6 +997,465 @@ index 0000000..81ea517
 +func (zhJapanesePhonemizer) Aliases(_ linguistics.Utterance, _ voicebank.PresampConfig) ([]voicebank.AliasHints, error) {
 +	return nil, nil
 +}
+diff --git a/internal/tts/language_pitch_cross.go b/internal/tts/language_pitch_cross.go
+new file mode 100644
+index 0000000..ec41e1d
+--- /dev/null
++++ b/internal/tts/language_pitch_cross.go
+@@ -0,0 +1,115 @@
++package tts
++
++import (
++	"math"
++
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/prosody"
++	"github.com/yh2237/UtauTTS/internal/render"
++)
++
++// crossLanguageProfile は日本語音源で外国語を歌わせるときのプロファイル。
++// 音素列・音素長は日本語プロファイルに任せ、ピッチだけを元言語の
++// 声調（ja-zh）または語彙ストレス（en-ja）から組み立てる。
++type crossLanguageProfile struct {
++	base languageProfile
++	mode string
++}
++
++const (
++	crossPitchTone   = "tone"
++	crossPitchStress = "stress"
++)
++
++func (p crossLanguageProfile) Language() string { return p.base.Language() }
++
++func (p crossLanguageProfile) ApplySpeechProfile(cfg *Config) { p.base.ApplySpeechProfile(cfg) }
++
++func (p crossLanguageProfile) SupportsStretchAdapt() bool { return p.base.SupportsStretchAdapt() }
++
++func (p crossLanguageProfile) PhoneTiming(cfg Config, morae []linguistics.Mora, singleCV bool) ([][]float64, string) {
++	return p.base.PhoneTiming(cfg, morae, singleCV)
++}
++
++func (p crossLanguageProfile) Predict(morae []linguistics.Mora) []prosody.Prediction {
++	return p.base.Predict(morae)
++}
++
++func (p crossLanguageProfile) AdjustPredictions(cfg Config, model *prosody.Model, morae []linguistics.Mora, predictions []prosody.Prediction, features []prosody.FeatureFrame) []prosody.Prediction {
++	return p.base.AdjustPredictions(cfg, model, morae, predictions, features)
++}
++
++func (p crossLanguageProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++	if !cfg.ApplyPitch {
++		return nil, false
++	}
++	target := chineseToneTarget
++	if p.mode == crossPitchStress {
++		target = englishStressTarget
++	}
++	return groupedMoraPitchCurve(cfg, morae, timings, durationMS, target), true
++}
++
++func (p crossLanguageProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
++	return p.base.ApplyBoundaryTone(cfg, curve, durationMS, question)
++}
++
++// groupedMoraPitchCurve は同じ WordIndex のモーラを1つの音節として扱い、
++// その音節全体に1つの声調・ストレス輪郭を割り当てる。
++// 中国語の1音節が「はお」のように複数モーラへ展開しても、
++// モーラごとに同じ四声を繰り返さない。
++func groupedMoraPitchCurve(cfg Config, morae []linguistics.Mora, timings []prosody.MoraTiming,
++	durationMS float64, target func(linguistics.Mora, float64) float64) *render.PitchCurve {
++	if len(morae) == 0 || len(timings) == 0 || durationMS <= 0 {
++		return nil
++	}
++	frames := int(math.Ceil(durationMS/10)) + 1
++	if frames < 2 {
++		return nil
++	}
++	cents := make([]float64, frames)
++	filled := make([]bool, frames)
++	scale := math.Min(cfg.IntonationStrength, 4.0) / 4.0
++	if scale <= 0 {
++		return nil
++	}
++	for index := 0; index < len(morae); {
++		if morae[index].Pause || timings[index].DurationMS <= 0 {
++			index++
++			continue
++		}
++		group := morae[index].WordIndex
++		end := index
++		for end < len(morae) && !morae[end].Pause && morae[end].WordIndex == group {
++			end++
++		}
++		startMS := timings[index].StartMS
++		endMS := timings[end-1].StartMS + timings[end-1].DurationMS
++		if endMS <= startMS {
++			index = end
++			continue
++		}
++		startFrame := int(math.Round(startMS / 10))
++		endFrame := int(math.Round(endMS / 10))
++		if endFrame <= startFrame {
++			index = end
++			continue
++		}
++		for frame := startFrame; frame < endFrame && frame < frames; frame++ {
++			if frame < 0 {
++				continue
++			}
++			progress := float64(frame-startFrame) / float64(endFrame-startFrame)
++			value := target(morae[index], progress) - 35.0*(startMS/math.Max(durationMS, 1))
++			cents[frame] = value * scale
++			filled[frame] = true
++		}
++		index = end
++	}
++	for frame := range cents {
++		if !filled[frame] && frame > 0 {
++			cents[frame] = cents[frame-1]
++		}
++	}
++	return &render.PitchCurve{FrameMS: 10, Cents: cents}
++}
+diff --git a/internal/tts/language_pitch_cross_test.go b/internal/tts/language_pitch_cross_test.go
+new file mode 100644
+index 0000000..e129738
+--- /dev/null
++++ b/internal/tts/language_pitch_cross_test.go
+@@ -0,0 +1,64 @@
++package tts
++
++import (
++	"testing"
++
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/prosody"
++)
++
++func crossTestMorae(tones []int, stresses []int, groups []int) []linguistics.Mora {
++	morae := make([]linguistics.Mora, len(tones))
++	for i := range morae {
++		morae[i] = linguistics.Mora{Text: "あ", Vowel: "a", Tone: tones[i], Stress: stresses[i], StressKnown: stresses[i] >= 0}
++		morae[i].WordIndex = groups[i]
++		morae[i].WordEnd = i+1 == len(morae) || groups[i+1] != groups[i]
++	}
++	return morae
++}
++
++func crossTestTimings(count int) []prosody.MoraTiming {
++	timings := make([]prosody.MoraTiming, count)
++	cursor := 0.0
++	for i := range timings {
++		timings[i] = prosody.MoraTiming{StartMS: cursor, DurationMS: 150}
++		cursor += 150
++	}
++	return timings
++}
++
++func TestCrossChineseToneUsesSyllableGroups(t *testing.T) {
++	morae := crossTestMorae([]int{2, 3, 3}, []int{-1, -1, -1}, []int{0, 1, 1})
++	timings := crossTestTimings(3)
++	cfg := Config{ApplyPitch: true, IntonationStrength: 4}
++	curve, enabled := (crossLanguageProfile{base: japaneseProfile{}, mode: crossPitchTone}).
++		AutomaticPitchCurve(cfg, nil, morae, timings, 450)
++	if !enabled || curve == nil {
++		t.Fatal("no cross tone curve")
++	}
++	first := pitchCurveCentsAt(curve, 75)
++	secondStart := pitchCurveCentsAt(curve, 150)
++	secondEnd := pitchCurveCentsAt(curve, 440)
++	if first <= secondEnd {
++		t.Fatalf("tone 2 should end high above tone 3: %.1f vs %.1f", first, secondEnd)
++	}
++	if secondEnd <= secondStart {
++		t.Fatalf("tone 3 should rise at the end: %.1f -> %.1f", secondStart, secondEnd)
++	}
++}
++
++func TestCrossEnglishStressUsesSyllableGroups(t *testing.T) {
++	morae := crossTestMorae([]int{0, 0}, []int{1, 0}, []int{0, 1})
++	timings := crossTestTimings(2)
++	cfg := Config{ApplyPitch: true, IntonationStrength: 4}
++	curve, enabled := (crossLanguageProfile{base: japaneseProfile{}, mode: crossPitchStress}).
++		AutomaticPitchCurve(cfg, nil, morae, timings, 300)
++	if !enabled || curve == nil {
++		t.Fatal("no cross stress curve")
++	}
++	primary := pitchCurveCentsAt(curve, 75)
++	unstressed := pitchCurveCentsAt(curve, 225)
++	if primary <= unstressed+100 {
++		t.Fatalf("primary stress should be clearly higher: %.1f vs %.1f", primary, unstressed)
++	}
++}
+diff --git a/internal/tts/language_pitch_zh_en.go b/internal/tts/language_pitch_zh_en.go
+new file mode 100644
+index 0000000..1e4211a
+--- /dev/null
++++ b/internal/tts/language_pitch_zh_en.go
+@@ -0,0 +1,167 @@
++package tts
++
++import (
++	"math"
++
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/prosody"
++	"github.com/yh2237/UtauTTS/internal/render"
++)
++
++// 中国語と英語には専用の韻律モデルを同梱していないため、G2P が返す
++// 声調（Tone）と語彙ストレス（Stress）から決定的な自動輪郭を作る。
++// 日本語の frame-intonation モデルを他言語へ流用するより、
++// 声調・強勢の情報を直接反映する方が破綻が少ない。
++
++type chineseProfile struct{}
++
++func (chineseProfile) Language() string { return linguistics.LanguageChinese }
++
++func (chineseProfile) ApplySpeechProfile(*Config) {}
++
++func (chineseProfile) SupportsStretchAdapt() bool { return false }
++
++func (chineseProfile) PhoneTiming(Config, []linguistics.Mora, bool) ([][]float64, string) {
++	return nil, ""
++}
++
++func (chineseProfile) Predict([]linguistics.Mora) []prosody.Prediction { return nil }
++
++func (chineseProfile) AdjustPredictions(_ Config, _ *prosody.Model, _ []linguistics.Mora, predictions []prosody.Prediction, _ []prosody.FeatureFrame) []prosody.Prediction {
++	return predictions
++}
++
++func (chineseProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++	if !cfg.ApplyPitch {
++		return nil, false
++	}
++	return moraPitchCurve(cfg, morae, timings, durationMS, chineseToneTarget), true
++}
++
++func (chineseProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
++	if !cfg.BoundaryTone {
++		return curve
++	}
++	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
++}
++
++type englishProfile struct{}
++
++func (englishProfile) Language() string { return linguistics.LanguageEnglish }
++
++func (englishProfile) ApplySpeechProfile(*Config) {}
++
++func (englishProfile) SupportsStretchAdapt() bool { return false }
++
++func (englishProfile) PhoneTiming(Config, []linguistics.Mora, bool) ([][]float64, string) {
++	return nil, ""
++}
++
++func (englishProfile) Predict([]linguistics.Mora) []prosody.Prediction { return nil }
++
++func (englishProfile) AdjustPredictions(_ Config, _ *prosody.Model, _ []linguistics.Mora, predictions []prosody.Prediction, _ []prosody.FeatureFrame) []prosody.Prediction {
++	return predictions
++}
++
++func (englishProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
++	if !cfg.ApplyPitch {
++		return nil, false
++	}
++	return moraPitchCurve(cfg, morae, timings, durationMS, englishStressTarget), true
++}
++
++func (englishProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
++	if !cfg.BoundaryTone {
++		return curve
++	}
++	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
++}
++
++// moraPitchCurveはモーラごとの目標値を10msフレームへ展開する。
++// target は (モーラ, モーラ内の0..1位置) を返す。
++func moraPitchCurve(cfg Config, morae []linguistics.Mora, timings []prosody.MoraTiming,
++	durationMS float64, target func(linguistics.Mora, float64) float64) *render.PitchCurve {
++	if len(morae) == 0 || len(timings) == 0 || durationMS <= 0 {
++		return nil
++	}
++	frames := int(math.Ceil(durationMS/10)) + 1
++	if frames < 2 {
++		return nil
++	}
++	cents := make([]float64, frames)
++	filled := make([]bool, frames)
++	scale := math.Min(cfg.IntonationStrength, 4.0) / 4.0
++	if scale <= 0 {
++		return nil
++	}
++	for index, mora := range morae {
++		if index >= len(timings) {
++			break
++		}
++		timing := timings[index]
++		if timing.DurationMS <= 0 {
++			continue
++		}
++		start := int(math.Round(timing.StartMS / 10))
++		end := int(math.Round((timing.StartMS + timing.DurationMS) / 10))
++		if end <= start {
++			continue
++		}
++		for frame := start; frame < end && frame < frames; frame++ {
++			if frame < 0 {
++				continue
++			}
++			progress := float64(frame-start) / float64(end-start)
++			value := 0.0
++			if !mora.Pause {
++				// 文全体の緩やかな下降。疑問文の末尾上昇は ApplyBoundaryTone が担当する。
++				value = target(mora, progress) - 35.0*(timing.StartMS/math.Max(durationMS, 1))
++			}
++			cents[frame] = value * scale
++			filled[frame] = true
++		}
++	}
++	// 末尾の release 区間は最後の音を保持し、段差で切れないようにする。
++	for frame := range cents {
++		if !filled[frame] && frame > 0 {
++			cents[frame] = cents[frame-1]
++		}
++	}
++	return &render.PitchCurve{FrameMS: 10, Cents: cents}
++}
++
++// 中国語の四声。相対セントで、1声=高平、2声=上昇、3声=低降升、4声=下降、軽声=弱い下降。
++func chineseToneTarget(mora linguistics.Mora, progress float64) float64 {
++	switch mora.Tone {
++	case 1:
++		return 85 + 10*progress
++	case 2:
++		return -20 + 120*progress
++	case 3:
++		return -10 - 60*math.Sin(math.Pi*progress) + 20*progress
++	case 4:
++		return 100 - 155*progress
++	case 5:
++		return 10 - 20*progress
++	default:
++		return 0
++	}
++}
++
++// 英語の語彙ストレス。第1強勢を高いピッチアクセント、第2強勢を中程度、
++// 無強勢は低めに置き、母音内で軽く山を作る。
++func englishStressTarget(mora linguistics.Mora, progress float64) float64 {
++	base := -10.0
++	if mora.Vowel == "" && mora.Stress == 0 {
++		return 0
++	}
++	switch mora.Stress {
++	case 1:
++		base = 95
++	case 2:
++		base = 55
++	case 0:
++		base = -15
++	}
++	return base - 18*progress + 12*math.Sin(math.Pi*progress)
++}
+diff --git a/internal/tts/language_pitch_zh_en_test.go b/internal/tts/language_pitch_zh_en_test.go
+new file mode 100644
+index 0000000..9acb221
+--- /dev/null
++++ b/internal/tts/language_pitch_zh_en_test.go
+@@ -0,0 +1,23 @@
++package tts
++
++import (
++	"math"
++	"testing"
++
++	"github.com/yh2237/UtauTTS/internal/linguistics"
++	"github.com/yh2237/UtauTTS/internal/prosody"
++)
++
++func TestChineseTonePitchCurve(t *testing.T) {
++	morae := []linguistics.Mora{{Tone: 1}, {Tone: 2}, {Tone: 3}, {Tone: 4}}
++	timings := []prosody.MoraTiming{{StartMS: 0, DurationMS: 100}, {StartMS: 100, DurationMS: 100}, {StartMS: 200, DurationMS: 100}, {StartMS: 300, DurationMS: 100}}
++	curve, enabled := chineseProfile{}.AutomaticPitchCurve(Config{ApplyPitch: true, IntonationStrength: 4}, nil, morae, timings, 420)
++	if !enabled || curve == nil || curve.FrameMS != 10 || len(curve.Cents) < 2 {
++		t.Fatalf("curve=%+v enabled=%v", curve, enabled)
++	}
++	for _, value := range curve.Cents {
++		if math.IsNaN(value) || math.IsInf(value, 0) {
++			t.Fatalf("non-finite cents: %v", value)
++		}
++	}
++}
+diff --git a/internal/tts/language_profile.go b/internal/tts/language_profile.go
+index 920b0b4..4383393 100644
+--- a/internal/tts/language_profile.go
++++ b/internal/tts/language_profile.go
+@@ -2,6 +2,7 @@ package tts
+ 
+ import (
+ 	"fmt"
++	"strings"
+ 
+ 	"github.com/yh2237/UtauTTS/internal/linguistics"
+ 	"github.com/yh2237/UtauTTS/internal/prosody"
+@@ -22,12 +23,26 @@ type languageProfile interface {
+ 	ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve
+ }
+ 
+-func languageProfileFor(language string) languageProfile {
++func languageProfileFor(language string, phonemizer ...string) languageProfile {
+ 	normalized := linguistics.NormalizeLanguage(language)
+-	if normalized == linguistics.LanguageJapanese {
++	if len(phonemizer) > 0 {
++		switch strings.ToLower(strings.TrimSpace(phonemizer[0])) {
++		case linguistics.PhonemizerJapaneseZh:
++			return crossLanguageProfile{base: japaneseProfile{}, mode: crossPitchTone}
++		case linguistics.PhonemizerEnglishJapanese:
++			return crossLanguageProfile{base: japaneseProfile{}, mode: crossPitchStress}
++		}
++	}
++	switch normalized {
++	case linguistics.LanguageJapanese:
+ 		return japaneseProfile{}
++	case linguistics.LanguageChinese:
++		return chineseProfile{}
++	case linguistics.LanguageEnglish:
++		return englishProfile{}
++	default:
++		return defaultWaveformProfile{language: normalized}
+ 	}
+-	return defaultWaveformProfile{language: normalized}
+ }
+ 
+ type defaultWaveformProfile struct {
+diff --git a/internal/tts/waveform.go b/internal/tts/waveform.go
+index 3e168f2..b1fe93c 100644
+--- a/internal/tts/waveform.go
++++ b/internal/tts/waveform.go
+@@ -31,7 +31,7 @@ func (waveformMethod) Synthesize(cfg Config, utterance linguistics.Utterance) (*
+ 		return nil, fmt.Errorf("phonemize aliases: %w", err)
+ 	}
+ 	language, phonemizerID, reading, morae := utterance.Language, utterance.Phonemizer, utterance.Reading, utterance.Morae
+-	profile := languageProfileFor(language)
++	profile := languageProfileFor(language, phonemizerID)
+ 	profile.ApplySpeechProfile(&cfg)
+ 	traceMark(&start, "phonemize")
+ 	loadedProsody, err := resolveProsodyModelForProfile(cfg, profile)
+@@ -108,8 +108,8 @@ func (waveformMethod) PredictProsody(cfg Config, utterance linguistics.Utterance
+ 	if _, err := phonemizer.Resolve(utterance.Phonemizer); err != nil {
+ 		return nil, fmt.Errorf("language %q does not support method %q: %w", utterance.Language, MethodWaveformSynthesis, err)
+ 	}
+-	language, reading, morae := utterance.Language, utterance.Reading, utterance.Morae
+-	profile := languageProfileFor(language)
++	language, phonemizerID, reading, morae := utterance.Language, utterance.Phonemizer, utterance.Reading, utterance.Morae
++	profile := languageProfileFor(language, phonemizerID)
+ 	loadedProsody, err := resolveProsodyModelForProfile(cfg, profile)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("load prosody model: %w", err)
 diff --git a/internal/worldrender/resolve.go b/internal/worldrender/resolve.go
 index 2f950b5..9b63eef 100644
 --- a/internal/worldrender/resolve.go
@@ -379,19 +1496,264 @@ index 2f950b5..9b63eef 100644
 +	}
  	return runtimepath.Find("", runtimepath.LibraryName("utautts-world-engine"), false)
  }
-diff --git a/internal/worldrender/world_engine_linux.go b/internal/worldrender/world_engine_dlopen.go
-similarity index 99%
-rename from internal/worldrender/world_engine_linux.go
-rename to internal/worldrender/world_engine_dlopen.go
-index e2da48d..e5818cb 100644
---- a/internal/worldrender/world_engine_linux.go
+diff --git a/internal/worldrender/world_engine_dlopen.go b/internal/worldrender/world_engine_dlopen.go
+new file mode 100644
+index 0000000..e5818cb
+--- /dev/null
 +++ b/internal/worldrender/world_engine_dlopen.go
-@@ -1,4 +1,4 @@
--//go:build linux && cgo
+@@ -0,0 +1,123 @@
 +//go:build (linux || android) && cgo
- 
- package worldrender
- 
++
++package worldrender
++
++/*
++#cgo LDFLAGS: -ldl
++#include <dlfcn.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++typedef struct { int sample_count; int sample_rate; double frame_period_ms; int frame_count; int fft_size; } WorldShape;
++typedef struct { const double* samples; int sample_count; int sample_rate; double frame_period_ms; const double* input_f0; int input_f0_count; double* f0; double* spectrum; double* ap; } WorldAnalysis;
++typedef struct { const double* f0; int frame_count; const double* spectrum; const double* ap; int fft_size; double frame_period_ms; int sample_rate; double* output; int output_count; } WorldSynthesis;
++typedef int (*WorldShapeFn)(WorldShape*, char*, int);
++typedef int (*WorldAnalyzeFn)(const WorldAnalysis*, char*, int);
++typedef int (*WorldAnalyzeD4CFn)(const WorldAnalysis*, double, char*, int);
++typedef int (*WorldSynthesizeFn)(const WorldSynthesis*, char*, int);
++typedef struct { void* handle; WorldShapeFn shape; WorldAnalyzeFn analyze; WorldAnalyzeD4CFn analyze_d4c; WorldSynthesizeFn synthesize; } WorldEngine;
++
++static WorldEngine* world_open(const char* path, char* error, int capacity) {
++  WorldEngine* engine = (WorldEngine*)calloc(1, sizeof(WorldEngine));
++  if (!engine) return NULL;
++  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
++  if (!engine->handle) { snprintf(error, capacity, "%s", dlerror()); free(engine); return NULL; }
++#define LOAD(field, name) do { engine->field = (void*)dlsym(engine->handle, name); if (!engine->field) { snprintf(error, capacity, "missing %s", name); dlclose(engine->handle); free(engine); return NULL; } } while (0)
++  LOAD(shape, "UtauTTSWorldAnalysisShape");
++  LOAD(analyze, "UtauTTSWorldAnalyze");
++  LOAD(synthesize, "UtauTTSWorldSynthesize");
++#undef LOAD
++  engine->analyze_d4c = (WorldAnalyzeD4CFn)dlsym(engine->handle, "UtauTTSWorldAnalyzeD4C");
++  return engine;
++}
++static void world_close(WorldEngine* engine) { if (engine) { dlclose(engine->handle); free(engine); } }
++static int world_shape(WorldEngine* engine, WorldShape* request, char* error, int capacity) { return engine->shape(request, error, capacity); }
++static int world_analyze(WorldEngine* engine, const WorldAnalysis* request, double d4c_threshold, char* error, int capacity) {
++  if (d4c_threshold == 0) return engine->analyze(request, error, capacity);
++  if (!engine->analyze_d4c) { snprintf(error, capacity, "missing UtauTTSWorldAnalyzeD4C"); return 0; }
++  return engine->analyze_d4c(request, d4c_threshold, error, capacity);
++}
++static int world_synthesize(WorldEngine* engine, const WorldSynthesis* request, char* error, int capacity) { return engine->synthesize(request, error, capacity); }
++*/
++import "C"
++
++import (
++	"fmt"
++	"unsafe"
++)
++
++type linuxWorldEngine struct{ pointer *C.WorldEngine }
++
++func openWorldEngine(path string) (worldEngine, error) {
++	cPath := C.CString(path)
++	defer C.free(unsafe.Pointer(cPath))
++	errorBuffer := make([]byte, 512)
++	pointer := C.world_open(cPath, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer)))
++	if pointer == nil {
++		return nil, fmt.Errorf("load UtauTTS WORLD engine: %s", cString(errorBuffer))
++	}
++	return &linuxWorldEngine{pointer: pointer}, nil
++}
++
++func (engine *linuxWorldEngine) Close() error {
++	C.world_close(engine.pointer)
++	engine.pointer = nil
++	return nil
++}
++
++func (engine *linuxWorldEngine) Analyze(samples []float64, sampleRate int, inputF0 []float64) (worldFeatures, error) {
++	return engine.AnalyzeWith(samples, sampleRate, inputF0, worldFramePeriodMS, unitD4CThreshold)
++}
++
++func (engine *linuxWorldEngine) AnalyzeWith(samples []float64, sampleRate int, inputF0 []float64, frameMS, d4cThreshold float64) (worldFeatures, error) {
++	errorBuffer := make([]byte, 512)
++	shape := C.WorldShape{sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS)}
++	if C.world_shape(engine.pointer, &shape, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
++		return worldFeatures{}, fmt.Errorf("WORLD analysis shape: %s", cString(errorBuffer))
++	}
++	frames := int(shape.frame_count)
++	if len(inputF0) >= 2 {
++		frames = len(inputF0)
++	}
++	features := worldFeatures{Frames: frames, FFTSize: int(shape.fft_size), FramePeriodMS: frameMS}
++	bins := features.FFTSize/2 + 1
++	features.F0 = make([]float64, features.Frames)
++	features.Spectrum = make([]float64, features.Frames*bins)
++	features.Aperiodicity = make([]float64, features.Frames*bins)
++	cSamples, cInputF0, cF0 := cBytes(samples), cBytes(inputF0), cBytes(features.F0)
++	cSpectrum, cAP := cBytes(features.Spectrum), cBytes(features.Aperiodicity)
++	defer freePointers([]unsafe.Pointer{cSamples, cInputF0, cF0, cSpectrum, cAP})
++	request := C.WorldAnalysis{
++		samples: (*C.double)(cSamples), sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS),
++		input_f0: (*C.double)(cInputF0), input_f0_count: C.int(len(inputF0)),
++		f0: (*C.double)(cF0), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
++	}
++	if C.world_analyze(engine.pointer, &request, C.double(d4cThreshold), (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
++		return worldFeatures{}, fmt.Errorf("WORLD analysis: %s", cString(errorBuffer))
++	}
++	copy(features.F0, unsafe.Slice((*float64)(cF0), len(features.F0)))
++	copy(features.Spectrum, unsafe.Slice((*float64)(cSpectrum), len(features.Spectrum)))
++	copy(features.Aperiodicity, unsafe.Slice((*float64)(cAP), len(features.Aperiodicity)))
++	return features, nil
++}
++
++func (engine *linuxWorldEngine) Synthesize(features worldFeatures, sampleRate int) ([]float64, error) {
++	if err := validateWorldFeatures(features); err != nil {
++		return nil, err
++	}
++	output := make([]float64, worldSynthesisLengthAt(features.Frames, sampleRate, features.periodMS()))
++	errorBuffer := make([]byte, 512)
++	cF0, cSpectrum := cBytes(features.F0), cBytes(features.Spectrum)
++	cAP, cOutput := cBytes(features.Aperiodicity), cBytes(output)
++	defer freePointers([]unsafe.Pointer{cF0, cSpectrum, cAP, cOutput})
++	request := C.WorldSynthesis{
++		f0: (*C.double)(cF0), frame_count: C.int(features.Frames), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
++		fft_size: C.int(features.FFTSize), frame_period_ms: C.double(features.periodMS()), sample_rate: C.int(sampleRate), output: (*C.double)(cOutput), output_count: C.int(len(output)),
++	}
++	if C.world_synthesize(engine.pointer, &request, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
++		return nil, fmt.Errorf("WORLD synthesis: %s", cString(errorBuffer))
++	}
++	copy(output, unsafe.Slice((*float64)(cOutput), len(output)))
++	return output, nil
++}
+diff --git a/internal/worldrender/world_engine_linux.go b/internal/worldrender/world_engine_linux.go
+deleted file mode 100644
+index e2da48d..0000000
+--- a/internal/worldrender/world_engine_linux.go
++++ /dev/null
+@@ -1,123 +0,0 @@
+-//go:build linux && cgo
+-
+-package worldrender
+-
+-/*
+-#cgo LDFLAGS: -ldl
+-#include <dlfcn.h>
+-#include <stdint.h>
+-#include <stdio.h>
+-#include <stdlib.h>
+-
+-typedef struct { int sample_count; int sample_rate; double frame_period_ms; int frame_count; int fft_size; } WorldShape;
+-typedef struct { const double* samples; int sample_count; int sample_rate; double frame_period_ms; const double* input_f0; int input_f0_count; double* f0; double* spectrum; double* ap; } WorldAnalysis;
+-typedef struct { const double* f0; int frame_count; const double* spectrum; const double* ap; int fft_size; double frame_period_ms; int sample_rate; double* output; int output_count; } WorldSynthesis;
+-typedef int (*WorldShapeFn)(WorldShape*, char*, int);
+-typedef int (*WorldAnalyzeFn)(const WorldAnalysis*, char*, int);
+-typedef int (*WorldAnalyzeD4CFn)(const WorldAnalysis*, double, char*, int);
+-typedef int (*WorldSynthesizeFn)(const WorldSynthesis*, char*, int);
+-typedef struct { void* handle; WorldShapeFn shape; WorldAnalyzeFn analyze; WorldAnalyzeD4CFn analyze_d4c; WorldSynthesizeFn synthesize; } WorldEngine;
+-
+-static WorldEngine* world_open(const char* path, char* error, int capacity) {
+-  WorldEngine* engine = (WorldEngine*)calloc(1, sizeof(WorldEngine));
+-  if (!engine) return NULL;
+-  engine->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+-  if (!engine->handle) { snprintf(error, capacity, "%s", dlerror()); free(engine); return NULL; }
+-#define LOAD(field, name) do { engine->field = (void*)dlsym(engine->handle, name); if (!engine->field) { snprintf(error, capacity, "missing %s", name); dlclose(engine->handle); free(engine); return NULL; } } while (0)
+-  LOAD(shape, "UtauTTSWorldAnalysisShape");
+-  LOAD(analyze, "UtauTTSWorldAnalyze");
+-  LOAD(synthesize, "UtauTTSWorldSynthesize");
+-#undef LOAD
+-  engine->analyze_d4c = (WorldAnalyzeD4CFn)dlsym(engine->handle, "UtauTTSWorldAnalyzeD4C");
+-  return engine;
+-}
+-static void world_close(WorldEngine* engine) { if (engine) { dlclose(engine->handle); free(engine); } }
+-static int world_shape(WorldEngine* engine, WorldShape* request, char* error, int capacity) { return engine->shape(request, error, capacity); }
+-static int world_analyze(WorldEngine* engine, const WorldAnalysis* request, double d4c_threshold, char* error, int capacity) {
+-  if (d4c_threshold == 0) return engine->analyze(request, error, capacity);
+-  if (!engine->analyze_d4c) { snprintf(error, capacity, "missing UtauTTSWorldAnalyzeD4C"); return 0; }
+-  return engine->analyze_d4c(request, d4c_threshold, error, capacity);
+-}
+-static int world_synthesize(WorldEngine* engine, const WorldSynthesis* request, char* error, int capacity) { return engine->synthesize(request, error, capacity); }
+-*/
+-import "C"
+-
+-import (
+-	"fmt"
+-	"unsafe"
+-)
+-
+-type linuxWorldEngine struct{ pointer *C.WorldEngine }
+-
+-func openWorldEngine(path string) (worldEngine, error) {
+-	cPath := C.CString(path)
+-	defer C.free(unsafe.Pointer(cPath))
+-	errorBuffer := make([]byte, 512)
+-	pointer := C.world_open(cPath, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer)))
+-	if pointer == nil {
+-		return nil, fmt.Errorf("load UtauTTS WORLD engine: %s", cString(errorBuffer))
+-	}
+-	return &linuxWorldEngine{pointer: pointer}, nil
+-}
+-
+-func (engine *linuxWorldEngine) Close() error {
+-	C.world_close(engine.pointer)
+-	engine.pointer = nil
+-	return nil
+-}
+-
+-func (engine *linuxWorldEngine) Analyze(samples []float64, sampleRate int, inputF0 []float64) (worldFeatures, error) {
+-	return engine.AnalyzeWith(samples, sampleRate, inputF0, worldFramePeriodMS, unitD4CThreshold)
+-}
+-
+-func (engine *linuxWorldEngine) AnalyzeWith(samples []float64, sampleRate int, inputF0 []float64, frameMS, d4cThreshold float64) (worldFeatures, error) {
+-	errorBuffer := make([]byte, 512)
+-	shape := C.WorldShape{sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS)}
+-	if C.world_shape(engine.pointer, &shape, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
+-		return worldFeatures{}, fmt.Errorf("WORLD analysis shape: %s", cString(errorBuffer))
+-	}
+-	frames := int(shape.frame_count)
+-	if len(inputF0) >= 2 {
+-		frames = len(inputF0)
+-	}
+-	features := worldFeatures{Frames: frames, FFTSize: int(shape.fft_size), FramePeriodMS: frameMS}
+-	bins := features.FFTSize/2 + 1
+-	features.F0 = make([]float64, features.Frames)
+-	features.Spectrum = make([]float64, features.Frames*bins)
+-	features.Aperiodicity = make([]float64, features.Frames*bins)
+-	cSamples, cInputF0, cF0 := cBytes(samples), cBytes(inputF0), cBytes(features.F0)
+-	cSpectrum, cAP := cBytes(features.Spectrum), cBytes(features.Aperiodicity)
+-	defer freePointers([]unsafe.Pointer{cSamples, cInputF0, cF0, cSpectrum, cAP})
+-	request := C.WorldAnalysis{
+-		samples: (*C.double)(cSamples), sample_count: C.int(len(samples)), sample_rate: C.int(sampleRate), frame_period_ms: C.double(frameMS),
+-		input_f0: (*C.double)(cInputF0), input_f0_count: C.int(len(inputF0)),
+-		f0: (*C.double)(cF0), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
+-	}
+-	if C.world_analyze(engine.pointer, &request, C.double(d4cThreshold), (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
+-		return worldFeatures{}, fmt.Errorf("WORLD analysis: %s", cString(errorBuffer))
+-	}
+-	copy(features.F0, unsafe.Slice((*float64)(cF0), len(features.F0)))
+-	copy(features.Spectrum, unsafe.Slice((*float64)(cSpectrum), len(features.Spectrum)))
+-	copy(features.Aperiodicity, unsafe.Slice((*float64)(cAP), len(features.Aperiodicity)))
+-	return features, nil
+-}
+-
+-func (engine *linuxWorldEngine) Synthesize(features worldFeatures, sampleRate int) ([]float64, error) {
+-	if err := validateWorldFeatures(features); err != nil {
+-		return nil, err
+-	}
+-	output := make([]float64, worldSynthesisLengthAt(features.Frames, sampleRate, features.periodMS()))
+-	errorBuffer := make([]byte, 512)
+-	cF0, cSpectrum := cBytes(features.F0), cBytes(features.Spectrum)
+-	cAP, cOutput := cBytes(features.Aperiodicity), cBytes(output)
+-	defer freePointers([]unsafe.Pointer{cF0, cSpectrum, cAP, cOutput})
+-	request := C.WorldSynthesis{
+-		f0: (*C.double)(cF0), frame_count: C.int(features.Frames), spectrum: (*C.double)(cSpectrum), ap: (*C.double)(cAP),
+-		fft_size: C.int(features.FFTSize), frame_period_ms: C.double(features.periodMS()), sample_rate: C.int(sampleRate), output: (*C.double)(cOutput), output_count: C.int(len(output)),
+-	}
+-	if C.world_synthesize(engine.pointer, &request, (*C.char)(unsafe.Pointer(&errorBuffer[0])), C.int(len(errorBuffer))) == 0 {
+-		return nil, fmt.Errorf("WORLD synthesis: %s", cString(errorBuffer))
+-	}
+-	copy(output, unsafe.Slice((*float64)(cOutput), len(output)))
+-	return output, nil
+-}
 diff --git a/internal/worldrender/world_engine_unsupported.go b/internal/worldrender/world_engine_unsupported.go
 index 130e647..c5a04cc 100644
 --- a/internal/worldrender/world_engine_unsupported.go
@@ -1014,10 +2376,10 @@ index 0000000..81f3b87
 +}
 diff --git a/internal/zhja/zhja.go b/internal/zhja/zhja.go
 new file mode 100644
-index 0000000..1b70ccd
+index 0000000..6be9143
 --- /dev/null
 +++ b/internal/zhja/zhja.go
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,551 @@
 +// Package zhja は中国語（漢字・拼音）を日本語のかな読みへ変換する。
 +//
 +// 移植元: styisme/openutau-cn-to-ja の Zh2JaCore.cs（v2.3.1）。
@@ -1280,6 +2642,17 @@ index 0000000..1b70ccd
 +		}
 +	}
 +	return "", "", false
++}
++
++// SyllableToKana は拼音1音節をかなの並びへ変換する。
++// 変換できない場合は ok=false を返す。
++func SyllableToKana(pinyinText string) (string, bool) {
++	initial, final, ok := parsePinyin(pinyinText)
++	if !ok {
++		return "", false
++	}
++	kana := syllableToKana(initial + final)
++	return kana, kana != ""
 +}
 +
 +// syllableToKana は拼音1音節をかなの並びへ変換する。
@@ -1615,228 +2988,3 @@ index 0000000..c15768e
 +		t.Fatal("HasHan failed")
 +	}
 +}
-diff --git a/internal/tts/language_pitch_zh_en.go b/internal/tts/language_pitch_zh_en.go
-new file mode 100644
-index 0000000..688371b
---- /dev/null
-+++ b/internal/tts/language_pitch_zh_en.go
-@@ -0,0 +1,167 @@
-+package tts
-+
-+import (
-+	"math"
-+
-+	"github.com/yh2237/UtauTTS/internal/linguistics"
-+	"github.com/yh2237/UtauTTS/internal/prosody"
-+	"github.com/yh2237/UtauTTS/internal/render"
-+)
-+
-+// 中国語と英語には専用の韻律モデルを同梱していないため、G2P が返す
-+// 声調（Tone）と語彙ストレス（Stress）から決定的な自動輪郭を作る。
-+// 日本語の frame-intonation モデルを他言語へ流用するより、
-+// 声調・強勢の情報を直接反映する方が破綻が少ない。
-+
-+type chineseProfile struct{}
-+
-+func (chineseProfile) Language() string { return linguistics.LanguageChinese }
-+
-+func (chineseProfile) ApplySpeechProfile(*Config) {}
-+
-+func (chineseProfile) SupportsStretchAdapt() bool { return false }
-+
-+func (chineseProfile) PhoneTiming(Config, []linguistics.Mora, bool) ([][]float64, string) {
-+	return nil, ""
-+}
-+
-+func (chineseProfile) Predict([]linguistics.Mora) []prosody.Prediction { return nil }
-+
-+func (chineseProfile) AdjustPredictions(_ Config, _ *prosody.Model, _ []linguistics.Mora, predictions []prosody.Prediction, _ []prosody.FeatureFrame) []prosody.Prediction {
-+	return predictions
-+}
-+
-+func (chineseProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
-+	if !cfg.ApplyPitch {
-+		return nil, false
-+	}
-+	return moraPitchCurve(cfg, morae, timings, durationMS, chineseToneTarget), true
-+}
-+
-+func (chineseProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
-+	if !cfg.BoundaryTone {
-+		return curve
-+	}
-+	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
-+}
-+
-+type englishProfile struct{}
-+
-+func (englishProfile) Language() string { return linguistics.LanguageEnglish }
-+
-+func (englishProfile) ApplySpeechProfile(*Config) {}
-+
-+func (englishProfile) SupportsStretchAdapt() bool { return false }
-+
-+func (englishProfile) PhoneTiming(Config, []linguistics.Mora, bool) ([][]float64, string) {
-+	return nil, ""
-+}
-+
-+func (englishProfile) Predict([]linguistics.Mora) []prosody.Prediction { return nil }
-+
-+func (englishProfile) AdjustPredictions(_ Config, _ *prosody.Model, _ []linguistics.Mora, predictions []prosody.Prediction, _ []prosody.FeatureFrame) []prosody.Prediction {
-+	return predictions
-+}
-+
-+func (englishProfile) AutomaticPitchCurve(cfg Config, _ *prosody.Model, morae []linguistics.Mora, timings []prosody.MoraTiming, durationMS float64) (*render.PitchCurve, bool) {
-+	if !cfg.ApplyPitch {
-+		return nil, false
-+	}
-+	return moraPitchCurve(cfg, morae, timings, durationMS, englishStressTarget), true
-+}
-+
-+func (englishProfile) ApplyBoundaryTone(cfg Config, curve *render.PitchCurve, durationMS float64, question bool) *render.PitchCurve {
-+	if !cfg.BoundaryTone {
-+		return curve
-+	}
-+	return applyBoundaryTone(curve, durationMS, question, cfg.BoundaryToneStrength)
-+}
-+
-+// moraPitchCurveはモーラごとの目標値を10msフレームへ展開する。
-+// target は (モーラ, モーラ内の0..1位置) を返す。
-+func moraPitchCurve(cfg Config, morae []linguistics.Mora, timings []prosody.MoraTiming,
-+	durationMS float64, target func(linguistics.Mora, float64) float64) *render.PitchCurve {
-+	if len(morae) == 0 || len(timings) == 0 || durationMS <= 0 {
-+		return nil
-+	}
-+	frames := int(math.Ceil(durationMS/10)) + 1
-+	if frames < 2 {
-+		return nil
-+	}
-+	cents := make([]float64, frames)
-+	filled := make([]bool, frames)
-+	scale := math.Min(cfg.IntonationStrength, 4.0) / 4.0
-+	if scale <= 0 {
-+		return nil
-+	}
-+	for index, mora := range morae {
-+		if index >= len(timings) {
-+			break
-+		}
-+		timing := timings[index]
-+		if timing.DurationMS <= 0 {
-+			continue
-+		}
-+		start := int(math.Round(timing.StartMS / 10))
-+		end := int(math.Round((timing.StartMS + timing.DurationMS) / 10))
-+		if end <= start {
-+			continue
-+		}
-+		for frame := start; frame < end && frame < frames; frame++ {
-+			if frame < 0 {
-+				continue
-+			}
-+			progress := float64(frame-start) / float64(end-start)
-+			value := 0.0
-+			if !mora.Pause {
-+				// 文全体の緩やかな下降。疑問文の末尾上昇は ApplyBoundaryTone が担当する。
-+				value = target(mora, progress) - 35.0*(timing.StartMS/math.Max(durationMS, 1))
-+			}
-+			cents[frame] = value * scale
-+			filled[frame] = true
-+		}
-+	}
-+	// 末尾の release 区間は最後の音を保持し、段差で切れないようにする。
-+	for frame := range cents {
-+		if !filled[frame] && frame > 0 {
-+			cents[frame] = cents[frame-1]
-+		}
-+	}
-+	return &render.PitchCurve{FrameMS: 10, Cents: cents}
-+}
-+
-+// 中国語の四声。相対セントで、1声=高平、2声=上昇、3声=低降升、4声=下降、軽声=弱い下降。
-+func chineseToneTarget(mora linguistics.Mora, progress float64) float64 {
-+	switch mora.Tone {
-+	case 1:
-+		return 85 + 10*progress
-+	case 2:
-+		return -20 + 120*progress
-+	case 3:
-+		return -25 - 55*math.Sin(math.Pi*progress)
-+	case 4:
-+		return 100 - 155*progress
-+	case 5:
-+		return 10 - 20*progress
-+	default:
-+		return 0
-+	}
-+}
-+
-+// 英語の語彙ストレス。第1強勢を高いピッチアクセント、第2強勢を中程度、
-+// 無強勢は低めに置き、母音内で軽く山を作る。
-+func englishStressTarget(mora linguistics.Mora, progress float64) float64 {
-+	base := -10.0
-+	if mora.Vowel == "" && mora.Stress == 0 {
-+		return 0
-+	}
-+	switch mora.Stress {
-+	case 1:
-+		base = 95
-+	case 2:
-+		base = 55
-+	case 0:
-+		base = -15
-+	}
-+	return base - 18*progress + 12*math.Sin(math.Pi*progress)
-+}
-diff --git a/internal/tts/language_pitch_zh_en_test.go b/internal/tts/language_pitch_zh_en_test.go
-new file mode 100644
-index 0000000..9acb221
---- /dev/null
-+++ b/internal/tts/language_pitch_zh_en_test.go
-@@ -0,0 +1,23 @@
-+package tts
-+
-+import (
-+	"math"
-+	"testing"
-+
-+	"github.com/yh2237/UtauTTS/internal/linguistics"
-+	"github.com/yh2237/UtauTTS/internal/prosody"
-+)
-+
-+func TestChineseTonePitchCurve(t *testing.T) {
-+	morae := []linguistics.Mora{{Tone: 1}, {Tone: 2}, {Tone: 3}, {Tone: 4}}
-+	timings := []prosody.MoraTiming{{StartMS: 0, DurationMS: 100}, {StartMS: 100, DurationMS: 100}, {StartMS: 200, DurationMS: 100}, {StartMS: 300, DurationMS: 100}}
-+	curve, enabled := chineseProfile{}.AutomaticPitchCurve(Config{ApplyPitch: true, IntonationStrength: 4}, nil, morae, timings, 420)
-+	if !enabled || curve == nil || curve.FrameMS != 10 || len(curve.Cents) < 2 {
-+		t.Fatalf("curve=%+v enabled=%v", curve, enabled)
-+	}
-+	for _, value := range curve.Cents {
-+		if math.IsNaN(value) || math.IsInf(value, 0) {
-+			t.Fatalf("non-finite cents: %v", value)
-+		}
-+	}
-+}
-diff --git a/internal/tts/language_profile.go b/internal/tts/language_profile.go
-index 920b0b4..fd95993 100644
---- a/internal/tts/language_profile.go
-+++ b/internal/tts/language_profile.go
-@@ -24,10 +24,16 @@ type languageProfile interface {
- 
- func languageProfileFor(language string) languageProfile {
- 	normalized := linguistics.NormalizeLanguage(language)
--	if normalized == linguistics.LanguageJapanese {
-+	switch normalized {
-+	case linguistics.LanguageJapanese:
- 		return japaneseProfile{}
-+	case linguistics.LanguageChinese:
-+		return chineseProfile{}
-+	case linguistics.LanguageEnglish:
-+		return englishProfile{}
-+	default:
-+		return defaultWaveformProfile{language: normalized}
- 	}
--	return defaultWaveformProfile{language: normalized}
- }
- 
- type defaultWaveformProfile struct {
